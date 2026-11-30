@@ -17,7 +17,7 @@ npm run dev        # http://localhost:5173
 
 ## 登录
 
-默认 mock 账号：`admin@uts.edu.my` / `password123`（仅接受 `role = admin` 的账号）。
+默认 mock 账号：`admin@gmail.com` / `password123`（仅接受 `role = admin` 的账号）。
 
 ## Mock 与真实 API 切换
 

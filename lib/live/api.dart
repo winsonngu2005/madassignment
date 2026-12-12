@@ -22,6 +22,24 @@ class ApiFailure implements Exception {
   String toString() => message;
 }
 
+/// Count multipart bytes handed to the transport. Only the API response confirms storage.
+class _ReportUpload extends http.MultipartRequest {
+  final ValueChanged<double> progress;
+  _ReportUpload(Uri url, this.progress) : super('POST', url);
+  @override
+  http.ByteStream finalize() {
+    final length = contentLength;
+    int sent = 0;
+    return http.ByteStream(
+      super.finalize().map((chunk) {
+        sent += chunk.length;
+        progress((sent / length).clamp(0, 1));
+        return chunk;
+      }),
+    );
+  }
+}
+
 class ResidentApi {
   String? token;
   VoidCallback? expired;
@@ -36,6 +54,7 @@ class ResidentApi {
     String? method,
     List<XFile>? photos,
     String? nonce,
+    ValueChanged<double>? onUpload,
   }) async {
     if (kReleaseMode && !origin.startsWith('https://')) {
       throw ApiFailure('Configure a secure API address.');
@@ -46,7 +65,9 @@ class ResidentApi {
     try {
       final http.BaseRequest req;
       if (photos != null) {
-        final form = http.MultipartRequest('POST', url);
+        final form = onUpload == null
+            ? http.MultipartRequest('POST', url)
+            : _ReportUpload(url, onUpload);
         form.fields.addAll(data!.map((k, v) => MapEntry(k, v.toString())));
         for (final photo in photos) {
           form.files.add(

@@ -17,6 +17,7 @@ void main() {
     api.token = user['token'];
     final catalogue = await api.call('/catalogue');
     expect(catalogue['categories'].length, 8);
+    final progress = <double>[];
     final result = await api.call(
       '/tickets',
       data: {
@@ -28,7 +29,10 @@ void main() {
       },
       photos: [XFile('admin/public/images/myhanns-heart.png')],
       nonce: id,
+      onUpload: progress.add,
     );
+    expect(progress.last, 1.0);
+    expect(progress, orderedEquals(progress.toList()..sort()));
     final tickets = await api.list('/tickets');
     expect(tickets.single['ticket_no'], result['ticket']['ticket_no']);
     expect(tickets.single['photo_urls'].length, 1);

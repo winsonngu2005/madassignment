@@ -62,6 +62,9 @@ void main() {
     expect(find.text('Zone B'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tap('Forum');
     expect(find.text('New discussion'), findsOneWidget);
     await tap('Profile');

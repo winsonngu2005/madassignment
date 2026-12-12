@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { USE_MOCK } from '../api';
 import { useWorkspace } from '../api/workspace';
@@ -26,12 +26,15 @@ export default function StatisticsPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    api
-      .getStats()
-      .then(setStats)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load statistics.'));
+  const refresh = useCallback(async () => {
+    try {
+      setStats(await api.getStats());
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load statistics.');
+    }
   }, [api]);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   const printReport = () => {
     window.print();
@@ -157,7 +160,7 @@ export default function StatisticsPage() {
             Admin Dashboard
             <span className="mock-flag">{sandbox || USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
           </h1>
-          <p>Overdue counts include in-progress tickets past their deadline.</p>
+          <p>Overdue counts include accepted and in-progress tickets past their deadline.</p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" onClick={printReport} title="Print the statistics report">

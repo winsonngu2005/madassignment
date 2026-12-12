@@ -52,3 +52,9 @@ export function mapLink(lat?: number | null, lng?: number | null): string {
   if (lat == null || lng == null) return '';
   return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`;
 }
+
+export function displayTime(value?: string|null) {
+  if (!value) return '—';
+  if (!value.endsWith('Z')) return value;
+  return new Date(value).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'});
+}

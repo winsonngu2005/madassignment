@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { realApi } from '../api/realApi';
 import { USE_MOCK } from '../api/config';
 import { mockApi, sandboxApi } from '../api/mock/mockApi';
 import { useWorkspace } from '../api/workspace';
@@ -11,12 +12,11 @@ type Resident = Awaited<ReturnType<typeof mockApi.listResidents>>[number];
 
 export default function ResidentsPage() {
   const { sandbox } = useWorkspace();
-  if (!sandbox && !USE_MOCK) return <Navigate to="/tickets" replace />;
   return <Directory sandbox={sandbox} />;
 }
 
 function Directory({ sandbox }: { sandbox: boolean }) {
-  const api = sandbox ? sandboxApi : mockApi;
+  const api = sandbox ? sandboxApi : USE_MOCK ? mockApi : realApi;
   const [rows, setRows] = useState<Resident[]>([]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -39,6 +39,7 @@ function Directory({ sandbox }: { sandbox: boolean }) {
   }
   useEffect(() => { void refresh(); }, [api]);
 
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -46,7 +47,7 @@ function Directory({ sandbox }: { sandbox: boolean }) {
     setBusy(true);
     try {
       await withProgress(api.saveResident(current?.id, {
-        name: String(data.get('name')), email: String(data.get('email')),
+        ...(!current && !sandbox && !USE_MOCK ? {password:String(data.get('password'))} : {}), name: String(data.get('name')), email: String(data.get('email')),
         phone: String(data.get('phone')), archived: data.get('status') === 'archived',
       }));
       setEditor(null);
@@ -103,6 +104,7 @@ function Directory({ sandbox }: { sandbox: boolean }) {
         <label className="field"><span className="lbl">Full name</span><input type="text" name="name" required maxLength={100} defaultValue={current?.name} /></label>
         <label className="field"><span className="lbl">Email</span><input type="email" name="email" required maxLength={254} defaultValue={current?.email} /></label>
         <label className="field"><span className="lbl">Phone (optional)</span><input type="tel" name="phone" maxLength={25} defaultValue={current?.phone} /></label>
+        {!sandbox && !USE_MOCK && !current && <label className="field"><span className="lbl">Initial password</span><input type="password" name="password" minLength={8} required autoComplete="new-password" /></label>}
         {current && <>
           <FormDropdown label="Status" name="status" defaultValue={current.archived ? 'archived' : 'active'}
             options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: current.archived ? 'Deactivated' : 'Deactivate' }]} />

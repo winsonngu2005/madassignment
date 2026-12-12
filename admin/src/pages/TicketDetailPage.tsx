@@ -1,4 +1,7 @@
 import AssistanceDialog from '../components/AssistanceDialog';
+import { displayTime } from '../util';
+import { USE_MOCK } from '../api/config';
+import { ApiError } from '../api/realApi';
 import { sampleCompletionFile } from '../api/mock/db';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -19,6 +22,7 @@ function pad(n: number) {
 
 /** 'YYYY-MM-DD HH:MM:SS' -> 'YYYY-MM-DDTHH:MM' for <input type="datetime-local"> */
 function toLocalInput(ts: string): string {
+  if(ts.endsWith('Z')) return defaultDue(0,new Date(ts));
   return ts.slice(0, 16).replace(' ', 'T');
 }
 
@@ -68,6 +72,7 @@ export default function TicketDetailPage() {
   >(null);
   const [busy, setBusy] = useState(false);
 
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -97,10 +102,12 @@ export default function TicketDetailPage() {
     setBusy(true);
     try {
       const result = await withProgress(fn());
-      setBundle(result);
+      if (!isAdmin && result.ticket.assignee_id !== user?.id && result.ticket.co_assignee_id !== user?.id && result.ticket.status !== 'pending') navigate(origin, {replace:true});
+      else setBundle(result);
       setDialog(null);
       toast(okMsg);
     } catch (err) {
+      if (err instanceof ApiError && [404,409].includes(err.status)) { setDialog(null); setBundle(null); void load(); }
       toast(err instanceof Error ? err.message : 'Action failed.', 'err');
     } finally {
       setBusy(false);
@@ -193,10 +200,11 @@ export default function TicketDetailPage() {
 
   const pendingRequests = (ticket.requests ?? []).filter((r) => r.status === 'pending');
   const handledRequests = (ticket.requests ?? []).filter((r) => r.status !== 'pending');
-  const isMine = user?.id === ticket.assignee_id || user?.id === ticket.co_assignee_id || ticket.offered_staff_ids?.includes(user?.id ?? -1);
+  const isMine = ticket.is_public || user?.id === ticket.assignee_id || user?.id === ticket.co_assignee_id || ticket.offered_staff_ids?.includes(user?.id ?? -1);
 
   return (
     <>
+      {error && <div role="alert" className="err-box">{error}</div>}
       {busy && !dialog && <div className="saving-status" role="status">Updating ticket…</div>}
       <div className="detail-back">
         <button className="btn btn--ghost" onClick={() => navigate(origin, {replace:true})}>
@@ -220,7 +228,7 @@ export default function TicketDetailPage() {
         <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{ticket.title}</p>
         <StatusStepper key={ticket.status} ticket={ticket} logs={bundle.logs} />
         {(ticket.admin_attention || ticket.acceptance_status === 'rework') && <div className="ticket-alert"><b>Admin coordination needed.</b> {ticket.admin_attention_reason || 'This ticket needs review.'} Handoffs: {ticket.handoff_count ?? 0}. {ticket.rework_reason && <>Rework reason: {ticket.rework_reason}</>}</div>}
-        {ticket.acceptance_status === 'awaiting_acceptance' && <div className="info-banner"><b>Awaiting resident acceptance.</b> Auto-accept is due {ticket.acceptance_due_at || '48 hours after completion'}.</div>}
+        {ticket.acceptance_status === 'awaiting_acceptance' && <div className="info-banner"><b>Awaiting resident acceptance.</b> Auto-accept is due {ticket.acceptance_due_at ? displayTime(ticket.acceptance_due_at) : '48 hours after completion'}.</div>}
       </div>
 
       {['pending','accepted','in_progress'].includes(ticket.status) && (isAdmin || isMine) && (
@@ -260,14 +268,14 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-user-gear" aria-hidden="true" />
                   Edit assignment
                 </button>
-                <button
+                {(sandbox || USE_MOCK) && <button
                   className="btn btn--ok"
                   disabled={busy}
                   onClick={() => void run(() => api.startTicket(ticket.id), 'Work started.')}
                 >
                   <i className="fa-solid fa-play" aria-hidden="true" />
                   Start solving
-                </button>
+                </button>}
                 <button
                   className="btn btn--ghost"
                   disabled={busy}
@@ -285,10 +293,10 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-user-gear" aria-hidden="true" />
                   Edit assignment
                 </button>
-                <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
+                {(sandbox || USE_MOCK) && <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
                   <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
                   Mark completed
-                </button>
+                </button>}
               </>
             )}
           </div>
@@ -382,7 +390,7 @@ export default function TicketDetailPage() {
                 <PriorityTag priority={ticket.priority} />
               </dd>
               <dt>Reported at</dt>
-              <dd>{ticket.created_at}</dd>
+              <dd>{displayTime(ticket.created_at)}</dd>
               <dt>Location</dt>
               <dd>{ticket.location_desc}</dd>
               <dt>Description</dt>
@@ -411,20 +419,19 @@ export default function TicketDetailPage() {
               <dt>Due by</dt>
               <dd>
                 {ticket.due_at ? (
-                  ticket.status === 'in_progress' &&
-                  new Date(ticket.due_at.replace(' ', 'T')).getTime() < Date.now() ? (
-                    <span className="overdue-flag">{ticket.due_at} — overdue</span>
+                  ['accepted','in_progress'].includes(ticket.status) && new Date(ticket.due_at.replace(' ', 'T')).getTime() < Date.now() ? (
+                    <span className="overdue-flag">{displayTime(ticket.due_at)} — overdue</span>
                   ) : (
-                    ticket.due_at
+                    displayTime(ticket.due_at)
                   )
                 ) : (
                   '—'
                 )}
               </dd>
               <dt>Accepted at</dt>
-              <dd>{ticket.accepted_at ?? '—'}</dd>
+              <dd>{displayTime(ticket.accepted_at)}</dd>
               <dt>Completed at</dt>
-              <dd>{ticket.completed_at ?? '—'}</dd>
+              <dd>{displayTime(ticket.completed_at)}</dd>
               {ticket.reject_reason && (
                 <>
                   <dt>Rejection reason</dt>
@@ -487,7 +494,7 @@ export default function TicketDetailPage() {
                     )}
                     <span style={{ color: 'var(--ink-faint)' }}>→</span>
                     <StatusBadge status={l.to_status} />
-                    <span className="t-when">{l.created_at}</span>
+                    <span className="t-when">{displayTime(l.created_at)}</span>
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 2 }}>by {l.actor_name}</div>
                   {l.note && <div className="t-note">{l.note}</div>}
@@ -515,9 +522,9 @@ export default function TicketDetailPage() {
                 <div className="req-text">
                   <b>{r.from_staff_name}</b> requests {REQ_LABEL[r.type] ?? r.type}
                   {r.type === 'co_worker' && <> — pull in {r.to_staff_name}</>}
-                  {r.type === 'more_time' && <> — new target {r.new_due_at}</>}
+                  {r.type === 'more_time' && <> — new target {displayTime(r.new_due_at)}</>}
                   {r.reason ? `: ${r.reason}` : ''}
-                  <div className="req-when">{r.created_at}</div>
+                  <div className="req-when">{displayTime(r.created_at)}</div>
                 </div>
                 <div className="req-actions">
                   <button
@@ -553,7 +560,7 @@ export default function TicketDetailPage() {
                     {r.status}
                   </span>
                   <span>{REQ_LABEL[r.type] ?? r.type} — {r.from_staff_name}</span>
-                  <span className="t-when">{r.created_at}</span>
+                  <span className="t-when">{displayTime(r.created_at)}</span>
                 </div>
                 {r.reason && <div className="t-note">{r.reason}</div>}
               </li>

@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import Welcome from './components/Welcome';
 import { withProgress, toast } from './util';
-import { api } from './api';
+import { request } from './api/realApi';
+import { api, USE_MOCK } from './api';
 import { TOKEN_KEY, USER_KEY } from './api/keys';
 import type { LoginResult } from './models';
 
@@ -12,6 +13,7 @@ interface AuthState {
   isAdmin: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  refreshProfile: (signal: AbortSignal) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -20,11 +22,11 @@ function loadStored(): LoginResult | null {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     const user = JSON.parse(localStorage.getItem(USER_KEY) ?? 'null');
-    if (token && user?.role === 'admin' && user.name === 'Admin Alice') {
+    if (USE_MOCK && token && user?.role === 'admin' && user.name === 'Admin Alice') {
       user.name = 'Jia Ying';
       localStorage.setItem(USER_KEY, JSON.stringify(user));
     }
-    return token && user ? user : null;
+    return token && user && (USE_MOCK ? token !== 'cookie' : token === 'cookie') ? user : null;
   } catch {
     return null;
   }
@@ -36,9 +38,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const dismissWelcome = useCallback(() => setWelcoming(false), []);
   const [busy, setBusy] = useState(false);
 
+  const refreshProfile = useCallback(async (signal: AbortSignal) => {
+    const profile = await request<Omit<LoginResult, 'token'>>('/me', { signal });
+    if (signal.aborted) return;
+    const updated = { ...profile, token: 'cookie' };
+    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+    setUser(updated);
+  }, []);
+
   // keep storage in sync on multi-tab use
   useEffect(() => {
-    const onStorage = () => setUser(loadStored());
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === USER_KEY || event.key === TOKEN_KEY) setUser(loadStored());
+    };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
@@ -61,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    if (!USE_MOCK) void request('/auth/logout', {method:'POST'}).catch(() => toast('Could not revoke session. Close this browser.', 'err'));
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setWelcoming(false);
@@ -68,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const isAdmin = user?.role === 'admin';
-  const value = useMemo(() => ({ user, busy, isAdmin, login, logout }), [user, busy, isAdmin, login, logout]);
+  const value = useMemo(() => ({ user, busy, isAdmin, login, logout, refreshProfile }), [user, busy, isAdmin, login, logout, refreshProfile]);
   return (
     <AuthContext.Provider value={value}>
       {children}

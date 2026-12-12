@@ -138,7 +138,7 @@ async function staffName(id: number): Promise<string | null> {
   }
 }
 
-export const api = {
+const demoApi = {
   async login(email: string, password: string): Promise<LoginResult> {
     return base.login(email, password);
   },
@@ -313,5 +313,6 @@ export const api = {
 type UserLike = Awaited<ReturnType<typeof mockApi.listStaff>>[number];
 type CategoryLike = Awaited<ReturnType<typeof mockApi.listCategories>>[number];
 
+export const api = USE_MOCK ? demoApi : realApi;
 export type AdminApi = typeof mockApi;
 export { USE_MOCK };

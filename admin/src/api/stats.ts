@@ -86,7 +86,7 @@ export function computeStatsFor(
     avg_hours_all: completedAll.length ? Math.round((totalHours / completedAll.length) * 10) / 10 : null,
     avg_stars: avgStars === null ? null : Math.round(avgStars * 10) / 10,
     overdue: tickets.filter(
-      (t) => t.status === 'in_progress' && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now(),
+      (t) => ['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now(),
     ).length,
   };
 

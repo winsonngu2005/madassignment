@@ -1,3 +1,4 @@
+import CommunityPage from './pages/CommunityPage';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
 import AdminLayout from './layouts/AdminLayout';
@@ -42,6 +43,7 @@ export default function App() {
         <Route path="tickets/:id" element={<TicketDetailPage />} />
         <Route path="statistics" element={isAdmin ? <StatisticsPage /> : <WorkerDashboard />} />
         <Route path="zones" element={<StaffZonesPage />} />
+        <Route path="community" element={<RequireAdmin><CommunityPage /></RequireAdmin>} />
         <Route path="residents" element={<RequireAdmin><ResidentsPage /></RequireAdmin>} />
         <Route path="sandbox" element={<SandboxPanel />} />
         <Route

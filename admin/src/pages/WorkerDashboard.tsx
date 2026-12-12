@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { USE_MOCK } from '../api';
 import { useWorkspace } from '../api/workspace';
@@ -27,25 +27,15 @@ export default function WorkerDashboard() {
   const [error, setError] = useState('');
   const [selection, setSelection] = useState<Group>();
 
-  useEffect(() => {
-    let stopped = false;
-    let timer: number;
-    async function refresh() {
-      try {
-        const list = await api.listTickets({});
-        if (!stopped) {
-          setTickets(list);
-          setError('');
-        }
-      } catch (err) {
-        if (!stopped) setError(err instanceof Error ? err.message : 'Could not load tickets.');
-      } finally {
-        if (!stopped) timer = window.setTimeout(refresh, 5000);
-      }
+  const refresh = useCallback(async () => {
+    try {
+      setTickets(await api.listTickets({}));
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load tickets.');
     }
-    void refresh();
-    return () => { stopped = true; window.clearTimeout(timer); };
-  }, [api, user?.id]);
+  }, [api]);
+  useEffect(() => { void refresh(); }, [refresh, user?.id]);
 
   if (!user || !tickets) return error ? <div className="err-box">{error}</div> : <div className="spinner" role="status">Loading your tickets…</div>;
 
@@ -85,11 +75,11 @@ export default function WorkerDashboard() {
           <Link key={t.id} to={'/tickets/' + t.id}>
             <div>
               <small>{t.ticket_no} · Zone {t.zone}</small>
-              <strong>{t.title}</strong>
+              <strong>{t.title}</strong>{t.co_assignee_id === user.id && <b>Co-assigned</b>}
               <span>{t.location_desc}</span>
             </div>
             {selected === 'available' ? <b>{t.offered_staff_ids?.includes(user.id) ? 'Offered to you' : 'Public pool'}</b>
-              : selected !== 'completed' && <span className={deadline(t) < Date.now() ? 'due-overdue' : ''}>{t.due_at ? 'Due ' + t.due_at.slice(0, 16).replace('T', ' ') : 'No due date'}</span>}
+              : selected !== 'completed' && <span className={deadline(t) < Date.now() ? 'due-overdue' : ''}>{t.due_at ? 'Due ' + new Date(t.due_at.replace(' ', 'T')).toLocaleString('en-MY', {dateStyle:'short', timeStyle:'short'}) : 'No due date'}</span>}
             <PriorityTag priority={t.priority} />
             <StatusBadge status={t.status} />
             <i className="fa-solid fa-chevron-right" aria-hidden="true" />

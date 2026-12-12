@@ -1,3 +1,4 @@
+import {request} from '../api/realApi';
 import { useCallback, useEffect, useState } from 'react';
 import Welcome from '../components/Welcome';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -11,7 +12,7 @@ import { toast, withProgress } from '../util';
 const SANDBOX_MODE_KEY = 'myhanns_sandbox_mode';
 
 export default function AdminLayout() {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const isUnassignedRoute = new URLSearchParams(location.search).get('scope') === 'unassigned';
@@ -21,6 +22,7 @@ export default function AdminLayout() {
     window.scrollTo(0, 0);
   }, [location.pathname, isUnassignedRoute]);
   const [unassigned, setUnassigned] = useState(0);
+  const [stale,setStale] = useState(false);
   const [pendingRequests, setPendingRequests] = useState(0);
   const [changingDuty, setChangingDuty] = useState(false);
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>(user?.duty_status ?? 'on_duty');
@@ -31,6 +33,14 @@ export default function AdminLayout() {
   const api = sandbox ? sandboxApi : normalApi;
 
   useEffect(() => { setDutyStatus(user?.duty_status ?? 'on_duty'); }, [user?.id, user?.duty_status]);
+
+  useEffect(() => {
+    if (sandbox || USE_MOCK || changingDuty || !user) return;
+    const controller = new AbortController();
+    // The API handles expired sessions. Keep the current profile on transient failures.
+    void refreshProfile(controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [sandbox, changingDuty, user?.id, refreshProfile]);
 
   const toggleDuty = async () => {
     if (sandbox || changingDuty) return;
@@ -52,6 +62,13 @@ export default function AdminLayout() {
     if (!isAdmin) return;
     let active = true;
     const refreshBadges = () => {
+      if (document.hidden) return;
+      if (!sandbox && !USE_MOCK) {
+        void request<{unassigned:number;requests:number}>('/admin/counts').then(data => {
+          if(active){setUnassigned(data.unassigned);setPendingRequests(data.requests);setStale(false);}
+        }).catch(()=>{if(active)setStale(true);});
+        return;
+      }
       void api
         .listTickets({ scope: 'unassigned' })
         .then((tickets) => { if (active) setUnassigned(tickets.filter(needsAssignment).length); })
@@ -62,12 +79,13 @@ export default function AdminLayout() {
         .catch(() => undefined);
     };
     refreshBadges();
-    const id = window.setInterval(refreshBadges, 2_000);
+    window.addEventListener('queuechange', refreshBadges);
+
     return () => {
       active = false;
-      window.clearInterval(id);
+      window.removeEventListener('queuechange', refreshBadges);
     };
-  }, [api, isAdmin, location.pathname, isUnassignedRoute]);
+  }, [api, sandbox, isAdmin, location.pathname, isUnassignedRoute]);
 
   const isStaff = user?.role === 'staff';
 
@@ -142,7 +160,8 @@ export default function AdminLayout() {
 
             {isAdmin && (
               <>
-                {(sandbox || USE_MOCK) && (
+                {!sandbox && !USE_MOCK && <NavLink to="/community" className="sidebar__link"><i className="fa-solid fa-bullhorn" />Community</NavLink>}
+                {(
                   <NavLink to="/residents" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`}>
                     <i className="fa-solid fa-house-user" aria-hidden="true" />
                     <span className="label">Residents</span>
@@ -191,6 +210,7 @@ export default function AdminLayout() {
         </div>
       </aside>
       <main className="content">
+        {stale && !sandbox && <button className="btn" onClick={()=>window.dispatchEvent(new Event("queuechange"))}>Counts unavailable. Retry</button>}
         {sandbox && (
           <div className="sandbox-banner">
             <strong><i className="fa-solid fa-flask" aria-hidden="true" /> Sandbox mode</strong>

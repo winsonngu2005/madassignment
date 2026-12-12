@@ -1,10 +1,3 @@
-// Real implementation against P1's PHP REST API.
-// The endpoint contract is documented in admin/admin-api-spec.md — hand that
-// file to P1. All responses follow the standard wrapper:
-//   { "success": true, "message": "...", "data": ... }
-// The new role/assignment endpoints (staff, requests, edit) are marked below —
-// coordinate them with P1 before switching VITE_USE_MOCK=false.
-
 import type {
   AssignPayload,
   Category,
@@ -41,7 +34,8 @@ function qs(params: Record<string, string | number | undefined | null>): string 
   return pairs.length ? `?${pairs.join('&')}` : '';
 }
 
-async function request<T>(
+const versions = new Map<number, number>();
+export async function request<T>(
   path: string,
   init: RequestInit = {},
   opts: { skipAuth?: boolean } = {},
@@ -50,10 +44,9 @@ async function request<T>(
     Accept: 'application/json',
     ...(init.headers as Record<string, string> | undefined),
   };
-  if (!opts.skipAuth) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+  headers['X-MyHanns'] = 'dashboard';
+  const ticketId = Number(path.match(/^\/admin\/tickets\/(\d+)/)?.[1]);
+  if (init.method && !path.includes('/requests/') && versions.has(ticketId)) headers['If-Match'] = String(versions.get(ticketId));
 
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
   const body = await res.json().catch(() => null);
@@ -66,6 +59,11 @@ async function request<T>(
   if (!res.ok || !body || body.success !== true) {
     throw new ApiError(body?.message ?? `Request failed (HTTP ${res.status}).`, res.status);
   }
+  if (body.data?.ticket?.version) versions.set(body.data.ticket.id, body.data.ticket.version);
+  if (init.method && ticketId) window.dispatchEvent(new Event('queuechange'));
+  if (path.startsWith('/admin/tickets?') || path === '/admin/tickets') {
+    for (const row of body.data) versions.set(row.id,row.version);
+  }
   return (body.data ?? null) as T;
 }
 
@@ -73,8 +71,13 @@ function jsonInit(method: string, payload: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
 }
 
+type Resident = Awaited<ReturnType<typeof import('./mock/mockApi').mockApi.listResidents>>[number];
 export const realApi = {
+  listResidents: () => request<Resident[]>('/admin/residents'),
+  saveResident: (id: number | undefined, data: Pick<User,'name'|'phone'|'email'|'archived'> & {password?: string}) =>
+    request<void>(id ? '/admin/residents/'+id : '/admin/residents', jsonInit(id ? 'PATCH' : 'POST', data)),
   async login(email: string, password: string): Promise<LoginResult> {
+    versions.clear();
     return request<LoginResult>('/admin/login', jsonInit('POST', { email, password }), { skipAuth: true });
   },
 
@@ -114,22 +117,7 @@ export const realApi = {
         search: filter.search,
       })}`,
     );
-    if (!filter.includeRatings && filter.status !== 'completed') return tickets;
-
-    // The existing list endpoint may omit ratings. Fetch only the missing
-    // ratings from ticket details, with a bounded number of requests in flight.
-    const pendingRatings = tickets.filter((ticket) => ticket.status === 'completed' && ticket.rating === undefined);
-    const ratings = new Map<number, Ticket['rating']>();
-    const batchSize = 8;
-    for (let start = 0; start < pendingRatings.length; start += batchSize) {
-      const batch = pendingRatings.slice(start, start + batchSize);
-      const results = await Promise.allSettled(batch.map(({ id }) => realApi.getTicket(id)));
-      results.forEach((result, index) => {
-        if (result.status === 'fulfilled') ratings.set(batch[index].id, result.value.rating);
-        else if (result.reason instanceof ApiError && result.reason.status === 401) throw result.reason;
-      });
-    }
-    return tickets.map((ticket) => ratings.has(ticket.id) ? { ...ticket, rating: ratings.get(ticket.id) } : ticket);
+    return tickets;
   },
 
   async unassignedCount(): Promise<number> {
@@ -173,7 +161,7 @@ export const realApi = {
     if (payload.note) form.append('note', payload.note);
     if (payload.relay_tasks?.length) form.append('relay_tasks', JSON.stringify(payload.relay_tasks));
     payload.photos.forEach((f) => form.append('photos[]', f));
-    return request<TicketBundle>(`/admin/tickets/${id}/complete`, { method: 'PATCH', body: form });
+    return request<TicketBundle>(`/admin/tickets/${id}/complete`, { method: 'POST', body: form });
   },
 
   async rejectTicket(id: number, payload: RejectPayload): Promise<TicketBundle> {

@@ -1,3 +1,5 @@
+import {request} from '../api/realApi';
+import { USE_MOCK } from '../api/config';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../api/workspace';
 import { PROFESSIONS, professionLabel } from '../api/professions';
@@ -10,7 +12,7 @@ import { toast, withProgress } from '../util';
 type ZoneTab = '' | 'A' | 'B';
 
 export default function StaffZonesPage() {
-  const { api } = useWorkspace();
+  const { api, sandbox } = useWorkspace();
   const { user, isAdmin } = useAuth();
   const [staff, setStaff] = useState<User[]>([]);
   const [zoneTab, setZoneTab] = useState<ZoneTab>('');
@@ -21,6 +23,7 @@ export default function StaffZonesPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [addName, setAddName] = useState('');
   const [addEmail, setAddEmail] = useState('');
+  const [password,setPassword] = useState('');
   const [addPhone, setAddPhone] = useState('');
   const [addZones, setAddZones] = useState<Zone[]>([]);
   const [addProfessions, setAddProfessions] = useState<string[]>([]);
@@ -36,8 +39,8 @@ export default function StaffZonesPage() {
 
   const [loading, setLoading] = useState(true);
   const refresh = useCallback(() => {
-    api
-      .listStaff()
+    const list = isAdmin && !sandbox && !USE_MOCK ? request<User[]>('/admin/staff?include_inactive=1') : api.listStaff();
+    return list
       .then((list) => {
         setStaff(list);
         const me = list.find((s) => s.id === user?.id);
@@ -49,11 +52,12 @@ export default function StaffZonesPage() {
       })
       .catch(() => toast('Could not load staff coverage.', 'err'))
       .finally(() => setLoading(false));
-  }, [api, user?.id]);
+  }, [api, user?.id, isAdmin, sandbox]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
+
 
   const toggleAddZone = (z: Zone) => {
     setAddZones((prev) => (prev.includes(z) ? prev.filter((x) => x !== z) : [...prev, z]));
@@ -72,7 +76,7 @@ export default function StaffZonesPage() {
     setAddOpen(false);
     setAddName('');
     setAddEmail('');
-    setAddPhone('');
+    setAddPhone(''); setPassword('');
     setAddZones([]);
     setAddProfessions([]);
   };
@@ -105,7 +109,7 @@ export default function StaffZonesPage() {
         name: addName.trim(),
         email: addEmail.trim(),
         phone: addPhone.trim(),
-        password: 'password123',
+        password: sandbox || USE_MOCK ? 'password123' : password,
         professions: addProfessions,
         zones: addZones,
       }));
@@ -153,13 +157,24 @@ export default function StaffZonesPage() {
     finally { setSavingStaff(null); }
   };
 
+  const reactivate = async (id:number) => {
+    if (sandbox || USE_MOCK || !isAdmin) return;
+    setSavingStaff(id);
+    try {
+      await withProgress(request('/admin/staff/'+id, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({archived:false})}));
+      refresh();
+      toast('Worker reactivated.');
+    } catch (e) { toast(e instanceof Error ? e.message : 'Could not reactivate worker.', 'err'); }
+    finally { setSavingStaff(null); }
+  };
+
   const removeStaff = async (staffId: number) => {
-    if (!window.confirm('Delete this staff account? Active tickets will return to the unassigned pool.')) return;
+    if (!window.confirm(!sandbox && !USE_MOCK ? 'Deactivate this worker? Reassign their open tickets first.' : 'Delete this staff account? Active tickets will return to the unassigned pool.')) return;
     try {
       setSavingStaff(staffId);
       await withProgress(api.deleteStaff(staffId));
       refresh();
-      toast('Staff account deleted.');
+      toast(sandbox || USE_MOCK ? 'Staff account deleted.' : 'Staff account deactivated.');
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not delete staff.', 'err'); }
     finally { setSavingStaff(null); }
   };
@@ -181,7 +196,7 @@ export default function StaffZonesPage() {
           <p>
             {isAdmin
               ? 'Manage staff availability, zones and professions.'
-              : 'Choose your zones and professions to receive matching ticket offers.'}
+              : 'Contact management to update your coverage. Use the duty switch to manage availability.'}
           </p>
         </div>
         {isAdmin && (
@@ -192,7 +207,7 @@ export default function StaffZonesPage() {
       </div>
 
       {/* staff self-service: claim the zones/professions they cover */}
-      {!isAdmin && selfLoaded && (
+      {!isAdmin && USE_MOCK && selfLoaded && (
         <div className="card">
           <h2>My coverage</h2>
           <div className="field">
@@ -236,6 +251,7 @@ export default function StaffZonesPage() {
         <Modal title="Add staff" busy={busy} onClose={closeAdd}>
           <form className="add-staff" onSubmit={event => { event.preventDefault(); void add(); }}>
             <fieldset disabled={busy}>
+              {!sandbox && !USE_MOCK && <label className="field"><span className="lbl">Initial password</span><input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} /></label>}
               <div className="field">
                 <label className="lbl" htmlFor="add-name">Name <b className="required-star">*</b></label>
                 <input
@@ -377,8 +393,8 @@ export default function StaffZonesPage() {
                       {editingStaff?.id === s.id ? <input aria-label="Staff email" type="email" value={editingStaff.email} onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })} /> : s.email}
                     </td>
                     <td data-label="Phone" className="mono">{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td>
-                    <td data-label="Duty"><span className={`duty-status${s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
-                    {isAdmin && <td data-label="Actions"><div className="table-actions">{editingStaff?.id === s.id ? <><button className="btn btn--sm btn--primary" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void saveStaffEdit()}>Save</button> <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff(null)}>Cancel</button></> : <><button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button> <button className="btn btn--sm btn--danger" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void removeStaff(s.id)}>Delete</button></>}</div></td>}
+                    <td data-label="Duty"><span className={`duty-status${s.archived || s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.archived ? 'Deactivated' : s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
+                    {isAdmin && <td data-label="Actions"><div className="table-actions">{s.archived && !sandbox && !USE_MOCK ? <button className="btn btn--sm btn--ghost" disabled={savingStaff!==null} onClick={()=>void reactivate(s.id)}>Reactivate</button> : editingStaff?.id === s.id ? <><button className="btn btn--sm btn--primary" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void saveStaffEdit()}>Save</button> <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff(null)}>Cancel</button></> : <><button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button> <button className="btn btn--sm btn--danger" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void removeStaff(s.id)}>{sandbox || USE_MOCK ? "Delete" : "Deactivate"}</button></>}</div></td>}
                   </tr>
                 ))}
               </tbody>

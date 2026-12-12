@@ -1,3 +1,4 @@
+import { displayTime } from '../util';
 import type { StatusLog, Ticket, TicketStatus } from '../models';
 
 const FLOW: { key: string; label: string }[] = [
@@ -15,7 +16,7 @@ const TERMINAL_LABELS: Partial<Record<TicketStatus, string>> = {
 
 function reachedTime(key: string, ticket: Ticket, logs: StatusLog[]): string | null {
   if (key === 'new') return ticket.created_at;
-  const log = logs.find((l) => l.to_status === key);
+  const log = [...logs].reverse().find((l) => l.to_status === key && l.from_status !== key);
   if (log) return log.created_at;
   if (key === 'accepted') return ticket.accepted_at ?? null;
   if (key === 'completed') return ticket.completed_at ?? null;
@@ -57,7 +58,7 @@ export default function StatusStepper({ ticket, logs }: { ticket: Ticket; logs: 
           >
             <div className="step__dot">{reached && !current ? '✓' : ''}</div>
             <div className="step__label">{step.label}</div>
-            <div className="step__when">{reached ? reachedTime(step.key, ticket, logs) ?? '—' : ''}</div>
+            <div className="step__when">{reached ? displayTime(reachedTime(step.key, ticket, logs)) : ''}</div>
           </div>
         );
       })}
@@ -66,7 +67,7 @@ export default function StatusStepper({ ticket, logs }: { ticket: Ticket; logs: 
           <div className="step__dot">✕</div>
           <div className="step__label">{TERMINAL_LABELS[status] ?? status}</div>
           <div className="step__when">
-            {logs.find((l) => l.to_status === status)?.created_at ?? '—'}
+            {displayTime(logs.find((l) => l.to_status === status)?.created_at)}
           </div>
         </div>
       )}

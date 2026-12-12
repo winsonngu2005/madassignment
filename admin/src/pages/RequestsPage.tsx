@@ -1,3 +1,4 @@
+import { displayTime } from '../util';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
@@ -43,6 +44,7 @@ export default function RequestsPage() {
   useEffect(() => {
     void reload();
   }, [reload]);
+
 
   const decide = async (ticketId: number, requestId: number, approve: boolean) => {
     const row = rows.find(r => r.request.id === requestId && r.ticket_id === ticketId);
@@ -124,12 +126,12 @@ export default function RequestsPage() {
                     <td>{request.from_staff_name}</td>
                     <td style={{ maxWidth: 340 }}>
                       {request.type === 'co_worker' && <>Pull in <b>{request.to_staff_name}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
-                      {request.type === 'more_time' && <>New target: <b className="mono">{request.new_due_at}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
+                      {request.type === 'more_time' && <>New target: <b className="mono">{displayTime(request.new_due_at)}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
                       {request.type === 'reject_review' && <>{request.reason}</>}
                       {request.type === 'reassign' && <>{request.reason}</>}
                       {request.type === 'cancel' && <>{request.reason}</>}
                     </td>
-                    <td className="mono">{request.created_at}</td>
+                    <td className="mono">{displayTime(request.created_at)}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <button
                         className="btn btn--sm btn--ok"

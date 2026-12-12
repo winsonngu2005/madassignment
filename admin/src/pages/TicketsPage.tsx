@@ -1,3 +1,5 @@
+import { ApiError } from '../api/realApi';
+import {USE_MOCK} from '../api/config';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
@@ -38,7 +40,7 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
-  const { api } = useWorkspace();
+  const { api, sandbox } = useWorkspace();
   const navigate = useNavigate();
   const { isAdmin, user } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -129,20 +131,13 @@ export default function TicketsPage() {
     };
   }, [reload, search]);
 
-  // Keep staff ticket offers current while the pool is open (mock equivalent
-  // of the backend push notification channel).
-  useEffect(() => {
-    if (isAdmin) return;
-    const timer = window.setInterval(() => { void reload(true); }, 8000);
-    return () => window.clearInterval(timer);
-  }, [isAdmin, reload]);
 
   const filtered = useMemo(() => tickets.filter((ticket) => {
       if (dueBucket === 'none' && ticket.due_at) return false;
       if (dueBucket === 'almost' || dueBucket === 'overdue') {
         if (!ticket.due_at) return false;
         const remaining = new Date(ticket.due_at.replace(' ', 'T')).getTime() - Date.now();
-        if (dueBucket === 'overdue' && (ticket.status !== 'in_progress' || remaining >= 0)) return false;
+        if (dueBucket === 'overdue' && (!['accepted','in_progress'].includes(ticket.status) || remaining >= 0)) return false;
         if (dueBucket === 'almost' && (groupOf(ticket) !== 'open' || remaining < 0 || remaining > 86_400_000)) return false;
       }
       return true;
@@ -166,6 +161,12 @@ export default function TicketsPage() {
     return list;
   }, [filtered, status, sort, tab, showCompleted, ratingFilter]);
 
+  const discardEdit = (id: number) => setRowEdits(all => {
+    const next = { ...all };
+    delete next[id];
+    return next;
+  });
+
   const savePoolRow = async (ticket: Ticket) => {
     setPendingRow({id: ticket.id, action: 'save'});
     const edit = rowEdits[ticket.id] ?? {};
@@ -174,17 +175,23 @@ export default function TicketsPage() {
       if (edit.assigneeId && dueAt) await withProgress(api.assignTicket(ticket.id, { assignee_id: edit.assigneeId, priority: ticket.priority, due_at: dueAt }));
       else if (edit.assigneeId) await withProgress(api.editTicket(ticket.id, { assignee_id: edit.assigneeId, due_at: dueAt }));
       else await withProgress(api.editTicket(ticket.id, { ...(edit.assigneeId === 0 ? { assignee_id: null } : {}), due_at: dueAt }));
-      setRowEdits((all) => { const next = { ...all }; delete next[ticket.id]; return next; });
+      discardEdit(ticket.id);
       await currentReload.current(true);
       toast('Ticket changes saved.');
-    } catch (err) { toast(err instanceof Error ? err.message : 'Could not save ticket.', 'err'); }
+    } catch (err) {
+      if (err instanceof ApiError && [404, 409].includes(err.status)) {
+        discardEdit(ticket.id);
+        await currentReload.current(true);
+      }
+      toast(err instanceof Error ? err.message : 'Could not save ticket.', 'err');
+    }
     finally { setPendingRow(null); }
   };
 
   const deletePoolRow = async (ticket: Ticket) => {
     if (!window.confirm(`Delete ${ticket.ticket_no}? This removes the ticket and its history.`)) return;
     setPendingRow({id: ticket.id, action: 'delete'});
-    try { await withProgress(api.deleteTicket(ticket.id)); await currentReload.current(true); toast('Ticket deleted.'); }
+    try { await withProgress(api.deleteTicket(ticket.id)); discardEdit(ticket.id); await currentReload.current(true); toast('Ticket deleted.'); }
     catch (err) { toast(err instanceof Error ? err.message : 'Could not delete ticket.', 'err'); }
     finally { setPendingRow(null); }
   };
@@ -361,7 +368,7 @@ export default function TicketsPage() {
                         t.assignee_name ? <span className="person"><b>{t.assignee_name.split(' ').map(n => n[0]).join('').slice(0,2)}</b>{t.assignee_name}</span> : <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
                       )}
                     </td>
-                    <td className={`mono ticket-time${t.status === 'in_progress' && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <span title={t.due_at ?? ''}>{t.due_at ? new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) : '—'}</span>}</td>
+                    <td className={`mono ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <span title={t.due_at ?? ''}>{t.due_at ? new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) : '—'}</span>}</td>
                     {showCompleted && (
                       <td className="ticket-rating">
                         {t.rating ? (
@@ -384,8 +391,8 @@ export default function TicketsPage() {
                         <div className="table-actions">
                           <span>Unsaved changes</span>
                           <button className="btn btn--sm btn--primary" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'save'} onClick={() => void savePoolRow(t)}>Save</button>
-                          <button className="btn btn--sm" disabled={!!pendingRow} onClick={() => setRowEdits(all => {const next = {...all}; delete next[t.id]; return next;})}>Cancel</button>
-                          <button className="btn btn--sm btn--danger" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'delete'} onClick={() => void deletePoolRow(t)}>Delete</button>
+                          <button className="btn btn--sm" disabled={!!pendingRow} onClick={() => discardEdit(t.id)}>Cancel</button>
+                          {(sandbox || USE_MOCK) && <button className="btn btn--sm btn--danger" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'delete'} onClick={() => void deletePoolRow(t)}>Delete</button>}
                         </div>
                       </td>
                     </tr>

@@ -12,6 +12,7 @@ part 'presentation.dart';
 part 'updates.dart';
 part 'home.dart';
 part 'edit_profile.dart';
+part 'replies.dart';
 part 'report.dart';
 part 'detail.dart';
 
@@ -76,24 +77,39 @@ Widget field(
   ),
 );
 Future<String?> ask(BuildContext context, String label) async {
-  var text = '';
+  String text = '';
+  final cancel = label.contains('cancellation');
   return showDialog<String>(
     context: context,
-    builder: (c) => AlertDialog(
-      title: Text(label),
-      content: field('Message', (v) => text = v, lines: 3, limit: 500),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: const Text('Back'),
+    builder: (c) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: Text(label),
+        scrollable: true,
+        content: SizedBox(
+          width: 420,
+          child: field(
+            'Reason',
+            (v) => update(() => text = v),
+            lines: 3,
+            limit: 500,
+          ),
         ),
-        FilledButton(
-          onPressed: () {
-            if (text.trim().isNotEmpty) Navigator.pop(c, text.trim());
-          },
-          child: const Text('Submit'),
-        ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            style: cancel
+                ? FilledButton.styleFrom(backgroundColor: danger)
+                : null,
+            onPressed: text.trim().isEmpty
+                ? null
+                : () => Navigator.pop(c, text.trim()),
+            child: Text(cancel ? 'Cancel report' : 'Request rework'),
+          ),
+        ],
+      ),
     ),
   );
 }

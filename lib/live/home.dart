@@ -360,61 +360,186 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   }
 
   Future<void> compose() async {
-    String title = '', body = '', topic = 'General';
-    await showDialog(
+    String title = '', body = '', topic = 'General', failure = '';
+    bool sending = false;
+    await showDialog<void>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('New discussion'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: topic,
-                items: [
-                  for (final t in [
-                    'General',
-                    'Safety',
-                    'Lost and found',
-                    'Suggestion',
-                  ])
-                    DropdownMenuItem(value: t, child: Text(t)),
-                ],
-                onChanged: (v) => topic = v!,
+      barrierDismissible: false,
+      builder: (c) => StatefulBuilder(
+        builder: (context, update) {
+          return PopScope(
+            canPop: !sending,
+            child: AlertDialog(
+              title: const Text('New discussion'),
+              scrollable: true,
+              content: SizedBox(
+                width: 420,
+                child: AbsorbPointer(
+                  absorbing: sending,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Choose topic',
+                        position: PopupMenuPosition.under,
+                        offset: const Offset(0, 6),
+                        color: Colors.white,
+                        surfaceTintColor: Colors.transparent,
+                        elevation: 0,
+                        shadowColor: Colors.transparent,
+                        shape: cardShape,
+                        popUpAnimationStyle: reduced(context)
+                            ? AnimationStyle.noAnimation
+                            : null,
+                        constraints: BoxConstraints.tightFor(
+                          width: math.min(
+                            420,
+                            math.max(
+                              100,
+                              MediaQuery.sizeOf(context).width - 80,
+                            ),
+                          ),
+                        ),
+                        onSelected: (v) => update(() => topic = v),
+                        itemBuilder: (_) => [
+                          for (final t in [
+                            'General',
+                            'Safety',
+                            'Lost and found',
+                            'Suggestion',
+                          ])
+                            PopupMenuItem(
+                              value: t,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: topic == t ? blue : Colors.white,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Text(
+                                  t,
+                                  style: TextStyle(
+                                    color: topic == t ? Colors.white : muted,
+                                    fontWeight: topic == t
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                        child: InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Topic',
+                            suffixIcon: Icon(Icons.arrow_drop_down),
+                          ),
+                          child: Text(topic, style: secondary),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      field(
+                        'Title',
+                        (v) => update(() => title = v),
+                        limit: 140,
+                      ),
+                      field(
+                        'Message',
+                        (v) => update(() => body = v),
+                        lines: 4,
+                        limit: 3000,
+                      ),
+                      if (sending)
+                        LinearProgressIndicator(
+                          value: reduced(context) ? 0 : null,
+                          semanticsLabel: 'Posting discussion',
+                        ),
+                      if (failure.isNotEmpty) problem(failure),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 12),
-              field('Title', (v) => title = v, limit: 140),
-              field('Message', (v) => body = v, lines: 4),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (title.trim().isEmpty || body.trim().isEmpty || busy) return;
-              setState(() => busy = true);
-              try {
-                await api.call(
-                  '/forum',
-                  data: {'title': title, 'body': body, 'topic': topic},
-                );
-                if (c.mounted) Navigator.pop(c);
-                if (mounted) await refresh();
-              } catch (e) {
-                if (mounted) message(context, e);
-              } finally {
-                if (mounted) setState(() => busy = false);
-              }
-            },
-            child: const Text('Post'),
-          ),
-        ],
+              actions: [
+                TextButton(
+                  onPressed: sending ? null : () => Navigator.pop(c),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed:
+                      sending || title.trim().isEmpty || body.trim().isEmpty
+                      ? null
+                      : () async {
+                          update(() {
+                            sending = true;
+                            failure = '';
+                          });
+                          try {
+                            await foreground(
+                              context,
+                              api.call(
+                                '/forum',
+                                data: {
+                                  'title': title,
+                                  'body': body,
+                                  'topic': topic,
+                                },
+                              ),
+                            );
+                            if (!c.mounted) return;
+                            Navigator.pop(c);
+                            if (mounted) {
+                              message(this.context, 'Discussion posted');
+                              await refresh();
+                            }
+                          } catch (e) {
+                            if (c.mounted) {
+                              update(() {
+                                sending = false;
+                                failure = e.toString();
+                              });
+                            }
+                          }
+                        },
+                  child: Text(sending ? 'Posting…' : 'Post'),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
+  }
+
+  Future<void> reply(Data post) async {
+    final sent = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      isDismissible: false,
+      backgroundColor: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _ReplySheet(
+        post,
+        user,
+        posts
+            .where((x) => x['parent'] == post['id'])
+            .toList()
+            .reversed
+            .toList(),
+        api,
+      ),
+    );
+    if (mounted && sent == true) {
+      message(context, 'Reply sent');
+      await refresh();
+    }
   }
 
   List<Widget> forum() => [
@@ -427,9 +552,27 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     if (posts.isEmpty) const Text('Start the first discussion.'),
     for (final p in posts.where((p) => p['parent'] == null))
       panel([
-        Text("${p['topic']} · ${p['name']} · ${localTime(p['created_at'])}"),
+        Row(
+          children: [
+            symbol(Icons.forum_outlined),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "${p['name']} · ${p['topic']}",
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(localTime(p['created_at']), style: secondary),
+                ],
+              ),
+            ),
+          ],
+        ),
         heading(p['title']),
-        Text(p['body']),
+        Text(p['body'], style: const TextStyle(fontSize: 16, height: 1.5)),
+        const Divider(),
         Wrap(
           children: [
             TextButton.icon(
@@ -441,14 +584,10 @@ class _Home extends State<Home> with LiveUpdates<Home> {
               ),
               label: Text("${p['likes']}"),
             ),
-            TextButton(
-              onPressed: () async {
-                final text = await ask(context, 'Reply');
-                if (text != null && mounted) {
-                  await mutate("/forum/${p['id']}/reply", {'body': text});
-                }
-              },
-              child: const Text('Reply'),
+            TextButton.icon(
+              onPressed: busy ? null : () => reply(p),
+              icon: const Icon(Icons.chat_bubble_outline, size: 19),
+              label: const Text('Reply'),
             ),
             moderation(p),
           ],
@@ -473,6 +612,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (c) => AlertDialog(
+                  scrollable: true,
                   title: Text(
                     own
                         ? 'Remove this message?'
@@ -484,6 +624,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                       child: const Text('Cancel'),
                     ),
                     FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: danger),
                       onPressed: () => Navigator.pop(c, true),
                       child: Text(label),
                     ),

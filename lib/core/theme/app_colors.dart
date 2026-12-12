@@ -6,9 +6,9 @@ class AppColors {
   AppColors._();
 
   // Brand colours
-  static const Color primary = Color(0xFF0F766E);       // Civic Teal
-  static const Color primaryLight = Color(0xFFCCFBF1);  // Soft Teal tint
-  static const Color primaryDark = Color(0xFF115E59);   // Pressed state
+  static const Color primary = Color(0xFF234BE0);       // MyHanns blue
+  static const Color primaryLight = Color(0xFFE4EBFF);  // Soft blue tint
+  static const Color primaryDark = Color(0xFF1839B6);   // Pressed state
 
   // Neutral surface & text colours (high contrast for night-time outdoor use)
   static const Color background = Color(0xFFF8FAFC);    // Page background

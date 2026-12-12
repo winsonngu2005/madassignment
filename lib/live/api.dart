@@ -1,0 +1,92 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+
+typedef Data = Map<String, dynamic>;
+const origin = String.fromEnvironment(
+  'API_ORIGIN',
+  defaultValue: 'http://10.0.2.2:8129',
+);
+const vault = FlutterSecureStorage();
+
+class ApiFailure implements Exception {
+  final String message;
+  final int status;
+  ApiFailure(this.message, [this.status = 0]);
+  @override
+  String toString() => message;
+}
+
+class ResidentApi {
+  String? token;
+  VoidCallback? expired;
+  final http.Client client;
+  ResidentApi({http.Client? client}) : client = client ?? http.Client();
+  Map<String, String> get headers => {
+    if (token != null) 'Authorization': 'Bearer $token',
+  };
+  Future<dynamic> call(
+    String path, {
+    Data? data,
+    String? method,
+    List<XFile>? photos,
+    String? nonce,
+  }) async {
+    if (kReleaseMode && !origin.startsWith('https://')) {
+      throw ApiFailure('Configure a secure API address.');
+    }
+    final url = Uri.parse('$origin/api/v1$path');
+    final verb = method ?? (data == null ? 'GET' : 'POST');
+    final session = token;
+    try {
+      final http.BaseRequest req;
+      if (photos != null) {
+        final form = http.MultipartRequest('POST', url);
+        form.fields.addAll(data!.map((k, v) => MapEntry(k, v.toString())));
+        for (final photo in photos) {
+          form.files.add(
+            await http.MultipartFile.fromPath('photos[]', photo.path),
+          );
+        }
+        req = form;
+      } else {
+        final json = http.Request(verb, url);
+        if (data != null) {
+          json.headers['Content-Type'] = 'application/json';
+          json.body = jsonEncode(data);
+        }
+        req = json;
+      }
+      req.headers.addAll(headers);
+      if (nonce != null) req.headers['Idempotency-Key'] = nonce;
+      final res = await client
+          .send(req)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 40));
+      final body = jsonDecode(utf8.decode(res.bodyBytes));
+      if (res.statusCode == 401 && session != null && session == token) {
+        expired?.call();
+      }
+      if (body['success'] != true) {
+        throw ApiFailure(body['message'], res.statusCode);
+      }
+      return body['data'];
+    } on TimeoutException {
+      throw ApiFailure('Timed out. Check your connection and retry.');
+    } on http.ClientException {
+      throw ApiFailure('Unable to reach MyHanns. Check your connection.');
+    } on IOException {
+      throw ApiFailure('Could not read the attachment or reach MyHanns.');
+    } on FormatException {
+      throw ApiFailure('Unexpected response from MyHanns.');
+    }
+  }
+
+  Future<List<Data>> list(String path) async =>
+      (await call(path) as List).cast<Data>();
+}

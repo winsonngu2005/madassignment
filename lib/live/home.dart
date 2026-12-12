@@ -1,0 +1,520 @@
+part of 'resident.dart';
+
+bool reviewing(Data t) => t['acceptance_status'] == 'awaiting_acceptance';
+bool active(Data t) =>
+    ['pending', 'accepted', 'in_progress'].contains(t['status']);
+String status(Data t) => reviewing(t)
+    ? 'Review repair'
+    : t['status'].toString().replaceAll('_', ' ');
+
+class Home extends StatefulWidget {
+  final ResidentApi api;
+  final Data user;
+  final Future<void> Function() clear;
+  const Home(this.api, this.user, this.clear, {super.key});
+  @override
+  State<Home> createState() => _Home();
+}
+
+class _Home extends State<Home> {
+  ResidentApi get api => widget.api;
+  late Data user = widget.user;
+  int tab = 0;
+  bool loading = true, busy = false;
+  String search = '', filter = 'All', error = '';
+  List<Data> tickets = [], news = [], posts = [], alerts = [];
+  Data catalogue = {};
+  late String name = user['name'], phone = user['phone'] ?? '';
+  late bool enabled = user['alerts'];
+  String current = '', password = '';
+  int revision = 0;
+  bool refreshing = false;
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh({bool background = false}) async {
+    refreshing = true;
+    final id = ++revision;
+    try {
+      final values = await Future.wait<dynamic>([
+        api.list('/tickets'),
+        api.call('/catalogue'),
+        api.list('/announcements'),
+        api.list('/forum'),
+        api.list('/notifications'),
+      ]);
+      if (!mounted || id != revision) return;
+      setState(() {
+        tickets = values[0];
+        catalogue = values[1];
+        news = values[2];
+        posts = values[3];
+        alerts = values[4];
+        error = '';
+      });
+    } catch (e) {
+      if (background) rethrow;
+      if (mounted && id == revision) setState(() => error = e.toString());
+    } finally {
+      if (mounted && id == revision) {
+        refreshing = false;
+        if (loading) setState(() => loading = false);
+      }
+    }
+  }
+
+  Future<void> open(int id) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => Detail(api, id)),
+    );
+    if (mounted) await refresh();
+  }
+
+  Future<void> report() async {
+    if (catalogue.isEmpty) {
+      await refresh();
+      if (!mounted || catalogue.isEmpty) return;
+    }
+    final id = await Navigator.push<int>(
+      context,
+      MaterialPageRoute(builder: (_) => Report(api, catalogue, user['id'])),
+    );
+    if (mounted && id != null) await open(id);
+  }
+
+  Future<void> mutate(String path, Data data, {String method = 'POST'}) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final result = await api.call(path, data: data, method: method);
+      if (!mounted) return;
+      if (path == '/me') {
+        setState(() {
+          user = result;
+          current = password = '';
+        });
+        message(context, 'Profile updated');
+      }
+      await refresh();
+    } catch (e) {
+      if (mounted) message(context, e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget row(Data t) => Card(
+    color: Colors.white,
+    elevation: 0,
+    margin: const EdgeInsets.only(bottom: 10),
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      onTap: () => open(t['id']),
+      leading: Icon(
+        reviewing(t) ? Icons.fact_check_outlined : Icons.receipt_long_outlined,
+        color: blue,
+      ),
+      title: Text(
+        t['title'],
+        style: const TextStyle(fontWeight: FontWeight.bold),
+      ),
+      subtitle: Text("${t['ticket_no']}\n${status(t)} · Zone ${t['zone']}"),
+      trailing: const Icon(Icons.chevron_right),
+    ),
+  );
+  List<Widget> home() => [
+    panel([
+      const Text(
+        'RESIDENT SERVICES',
+        style: TextStyle(
+          color: Colors.white70,
+          letterSpacing: 1.6,
+          fontSize: 12,
+        ),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        "Hello, ${user['name']}",
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 26,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        onPressed: report,
+        icon: const Icon(Icons.add),
+        label: const Text('Report an issue'),
+      ),
+    ], color: navy),
+    if (tickets.any(reviewing)) heading('Ready for your review'),
+    ...tickets.where(reviewing).map(row),
+    Row(
+      children: [
+        Expanded(child: heading('Active reports')),
+        TextButton(
+          onPressed: () => setState(() {
+            tab = 1;
+            filter = 'Active';
+            search = '';
+          }),
+          child: Text('View all (${tickets.where(active).length})'),
+        ),
+      ],
+    ),
+    if (!tickets.any(active))
+      panel([const Text('No active reports. Your updates will appear here.')]),
+    ...tickets.where(active).take(3).map(row),
+    heading('Community notices'),
+    if (news.isEmpty) const Text('No current notices.'),
+    for (final n in news)
+      panel([
+        Text(n['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text(localTime(n['created_at'])),
+        const SizedBox(height: 8),
+        SelectableText(n['body']),
+      ]),
+  ];
+  List<Widget> reports() {
+    final filtered = tickets.where(
+      (t) =>
+          "${t['title']} ${t['ticket_no']}".toLowerCase().contains(
+            search.toLowerCase(),
+          ) &&
+          switch (filter) {
+            'Active' => active(t),
+            'Review' => reviewing(t),
+            'Completed' => t['status'] == 'completed',
+            'Closed' => ['cancelled', 'rejected'].contains(t['status']),
+            _ => true,
+          },
+    );
+    return [
+      field(
+        'Search title or number',
+        (v) => setState(() => search = v),
+        initial: search,
+      ),
+      Wrap(
+        spacing: 6,
+        children: [
+          for (final f in ['All', 'Active', 'Review', 'Completed', 'Closed'])
+            ChoiceChip(
+              label: Text(f),
+              selected: filter == f,
+              onSelected: (_) => setState(() => filter = f),
+            ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      if (filtered.isEmpty) const Text('No reports match this view.'),
+      ...filtered.map(row),
+    ];
+  }
+
+  Future<void> compose() async {
+    String title = '', body = '', topic = 'General';
+    await showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('New discussion'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: topic,
+                items: [
+                  for (final t in [
+                    'General',
+                    'Safety',
+                    'Lost and found',
+                    'Suggestion',
+                  ])
+                    DropdownMenuItem(value: t, child: Text(t)),
+                ],
+                onChanged: (v) => topic = v!,
+              ),
+              const SizedBox(height: 12),
+              field('Title', (v) => title = v, limit: 140),
+              field('Message', (v) => body = v, lines: 4),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (title.trim().isEmpty || body.trim().isEmpty || busy) return;
+              setState(() => busy = true);
+              try {
+                await api.call(
+                  '/forum',
+                  data: {'title': title, 'body': body, 'topic': topic},
+                );
+                if (c.mounted) Navigator.pop(c);
+                if (mounted) await refresh();
+              } catch (e) {
+                if (mounted) message(context, e);
+              } finally {
+                if (mounted) setState(() => busy = false);
+              }
+            },
+            child: const Text('Post'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> forum() => [
+    FilledButton.icon(
+      onPressed: compose,
+      icon: const Icon(Icons.edit_outlined),
+      label: const Text('New discussion'),
+    ),
+    const SizedBox(height: 16),
+    if (posts.isEmpty) const Text('Start the first discussion.'),
+    for (final p in posts.where((p) => p['parent'] == null))
+      panel([
+        Text("${p['topic']} · ${p['name']} · ${localTime(p['created_at'])}"),
+        heading(p['title']),
+        Text(p['body']),
+        Wrap(
+          children: [
+            TextButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => mutate("/forum/${p['id']}/like", {}),
+              icon: Icon(
+                p['liked'] == 1 ? Icons.favorite : Icons.favorite_border,
+              ),
+              label: Text("${p['likes']}"),
+            ),
+            TextButton(
+              onPressed: () async {
+                final text = await ask(context, 'Reply');
+                if (text != null && mounted) {
+                  await mutate("/forum/${p['id']}/reply", {'body': text});
+                }
+              },
+              child: const Text('Reply'),
+            ),
+            moderation(p),
+          ],
+        ),
+        for (final reply
+            in posts.where((x) => x['parent'] == p['id']).toList().reversed)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(reply['name']),
+            subtitle: Text(reply['body']),
+            trailing: moderation(reply),
+          ),
+      ]),
+  ];
+  Widget moderation(Data p) {
+    final own = p['author'] == user['id'];
+    final label = own ? 'Remove' : 'Flag';
+    return TextButton(
+      onPressed: busy
+          ? null
+          : () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: Text(
+                    own
+                        ? 'Remove this message?'
+                        : 'Report this message to management?',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(c, true),
+                      child: Text(label),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true && mounted) {
+                await mutate("/forum/${p['id']}/${own ? 'hide' : 'report'}", {
+                  'reason': 'Author removed',
+                });
+              }
+            },
+      child: Text(label),
+    );
+  }
+
+  List<Widget> profile() => [
+    heading(user['email']),
+    field('Full name', (v) => name = v, initial: name),
+    field('Phone', (v) => phone = v, initial: phone),
+    SwitchListTile(
+      title: const Text('Receive inbox updates'),
+      value: enabled,
+      onChanged: (v) => setState(() => enabled = v),
+    ),
+    ExpansionTile(
+      key: ValueKey(user),
+      title: const Text('Change password'),
+      children: [
+        field('Current password', (v) => current = v, secret: true),
+        field('New password', (v) => password = v, secret: true),
+      ],
+    ),
+    FilledButton(
+      onPressed: busy
+          ? null
+          : () => mutate('/me', {
+              'name': name,
+              'phone': phone,
+              'alerts': enabled,
+              if (password.isNotEmpty) ...{
+                'current': current,
+                'password': password,
+              },
+            }, method: 'PATCH'),
+      child: const Text('Save profile'),
+    ),
+    TextButton(
+      onPressed: () async {
+        try {
+          await api.call('/auth/logout', data: {});
+        } catch (e) {
+          if (mounted) {
+            message(
+              context,
+              'Signed out locally. The server session may remain active.',
+            );
+          }
+        }
+        if (mounted) await widget.clear();
+      },
+      child: const Text('Sign out'),
+    ),
+  ];
+  List<Widget> inbox() => [
+    if (alerts.isEmpty) const Text('Your inbox is empty.'),
+    for (final a in alerts)
+      Card(
+        child: ListTile(
+          leading: Icon(
+            a['seen'] == 1 ? Icons.drafts_outlined : Icons.markunread,
+            color: blue,
+          ),
+          title: Text(a['message']),
+          subtitle: Text(localTime(a['created_at'])),
+          onTap: () async {
+            await mutate("/notifications/${a['id']}", {}, method: 'PATCH');
+            if (!mounted) return;
+            if (a['ticket_id'] != null) {
+              await open(a['ticket_id']);
+            } else {
+              setState(() => tab = a['message'].startsWith('Notice') ? 0 : 3);
+            }
+          },
+        ),
+      ),
+  ];
+  @override
+  Widget build(BuildContext context) {
+    final count = alerts.where((a) => a['seen'] == 0).length;
+    return Scaffold(
+      appBar: AppBar(
+        leading: tab == 5
+            ? BackButton(onPressed: () => setState(() => tab = 0))
+            : Padding(
+                padding: const EdgeInsets.all(10),
+                child: Image.asset(brand),
+              ),
+        title: Text(
+          ['MyHanns', 'My reports', 'Report', 'Forum', 'Profile', 'Inbox'][tab],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Inbox',
+            icon: Badge.count(
+              count: count,
+              isLabelVisible: count > 0,
+              backgroundColor: Colors.red,
+              child: const Icon(Icons.notifications_none),
+            ),
+            onPressed: () => setState(() => tab = 5),
+          ),
+        ],
+      ),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: refresh,
+              child: ListView(
+                key: PageStorageKey(tab),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (error.isNotEmpty)
+                    panel([
+                      Text(error),
+                      TextButton(
+                        onPressed: refresh,
+                        child: const Text('Retry'),
+                      ),
+                    ]),
+                  if (busy) const LinearProgressIndicator(),
+                  if (error.isEmpty || catalogue.isNotEmpty || tab == 4)
+                    ...switch (tab) {
+                      1 => reports(),
+                      3 => forum(),
+                      4 => profile(),
+                      5 => inbox(),
+                      _ => home(),
+                    },
+                ],
+              ),
+            ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab == 5 ? 0 : tab,
+        onDestinationSelected: (i) {
+          if (i == 2) {
+            report();
+            return;
+          }
+          setState(() => tab = i);
+          refresh();
+        },
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
+          NavigationDestination(
+            icon: Icon(Icons.receipt_long_outlined),
+            label: 'My reports',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.add_circle, size: 36, color: blue),
+            label: 'Report',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.forum_outlined),
+            label: 'Forum',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            label: 'Profile',
+          ),
+        ],
+      ),
+    );
+  }
+}

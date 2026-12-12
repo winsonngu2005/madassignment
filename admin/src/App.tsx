@@ -8,6 +8,7 @@ import SandboxPanel from './pages/SandboxPanel';
 import StatisticsPage from './pages/StatisticsPage';
 import StaffZonesPage from './pages/StaffZonesPage';
 import TicketDetailPage from './pages/TicketDetailPage';
+import WorkerDashboard from './pages/WorkerDashboard';
 import TicketsPage from './pages/TicketsPage';
 
 function RequireLogin({ children }: { children: JSX.Element }) {
@@ -24,6 +25,7 @@ function RequireAdmin({ children }: { children: JSX.Element }) {
 }
 
 export default function App() {
+  const { isAdmin } = useAuth();
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -35,10 +37,10 @@ export default function App() {
           </RequireLogin>
         }
       >
-        <Route index element={<Navigate to="/tickets" replace />} />
+        <Route index element={<Navigate to="/statistics" replace />} />
         <Route path="tickets" element={<TicketsPage />} />
         <Route path="tickets/:id" element={<TicketDetailPage />} />
-        <Route path="statistics" element={<StatisticsPage />} />
+        <Route path="statistics" element={isAdmin ? <StatisticsPage /> : <WorkerDashboard />} />
         <Route path="zones" element={<StaffZonesPage />} />
         <Route path="residents" element={<RequireAdmin><ResidentsPage /></RequireAdmin>} />
         <Route path="sandbox" element={<SandboxPanel />} />

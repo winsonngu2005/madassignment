@@ -1,10 +1,9 @@
 import { FormEvent, PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 
 export default function LoginPage() {
   const { user, busy, login } = useAuth();
-  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -81,14 +80,13 @@ export default function LoginPage() {
     }, 1000);
   };
 
-  if (user) return <Navigate to="/tickets" replace />;
+  if (user) return <Navigate to="/statistics" replace />;
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     try {
       await login(email.trim(), password);
-      navigate('/tickets', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
     }

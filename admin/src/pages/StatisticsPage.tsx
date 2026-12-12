@@ -5,7 +5,6 @@ import { useWorkspace } from '../api/workspace';
 import Chart from '../components/Chart';
 import { reportTrend, TREND_DAYS } from '../api/stats';
 import type { Stats, StatsTrendPoint } from '../models';
-import { useAuth } from '../auth';
 import { useNavigate } from 'react-router-dom';
 
 const CAT_COLORS: Record<string, string> = {
@@ -23,7 +22,6 @@ const colorOf = (code: string) => CAT_COLORS[code] ?? '#6366f1';
 export default function StatisticsPage() {
   const { api, sandbox, unassigned, pendingRequests } = useWorkspace();
 
-  const { isAdmin } = useAuth();
   const navigate = useNavigate();
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState('');
@@ -156,10 +154,10 @@ export default function StatisticsPage() {
       <div className="page-head">
         <div className="left">
           <h1>
-            {isAdmin ? 'Admin Dashboard' : 'Statistics'}
+            Admin Dashboard
             <span className="mock-flag">{sandbox || USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
           </h1>
-          <p>{isAdmin ? 'Overdue counts include in-progress tickets past their deadline.' : 'Derived live from tickets and status logs — figures update after every triage action.'}</p>
+          <p>Overdue counts include in-progress tickets past their deadline.</p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" onClick={printReport} title="Print the statistics report">
@@ -169,38 +167,38 @@ export default function StatisticsPage() {
         </div>
       </div>
 
-      {isAdmin && <div className="work-links">
+      <div className="work-links">
         <button className="btn btn--ghost" onClick={() => navigate('/tickets?scope=unassigned')}><i className="fa-solid fa-user-plus" /> Unassigned ({unassigned})</button>
         <button className="btn btn--ghost" onClick={() => navigate('/requests')}><i className="fa-regular fa-bell" /> Pending requests ({pendingRequests})</button>
         <button className="btn btn--ghost" onClick={() => navigate('/tickets?tab=closed')}>Rejected &amp; cancelled ({s.rejected + s.cancelled})</button>
-      </div>}
+      </div>
       <div className="kpi-grid">
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets')}>
+        <button className="kpi dashboard-shortcut" onClick={() => navigate('/tickets')}>
           <div className="n">{s.total}</div>
           <div className="l"><i className="fa-solid fa-inbox" aria-hidden="true" /> Total tickets</div>
-          {isAdmin && <b className="dashboard-prompt">View Total tickets →</b>}
+          <b className="dashboard-prompt">View Total tickets →</b>
         </button>
-        <button className={`kpi kpi--warn${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?status=pending')}>
+        <button className="kpi kpi--warn dashboard-shortcut" onClick={() => navigate('/tickets?status=pending')}>
           <div className="n">{s.pending}</div>
           <div className="l"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Pending</div>
-          {isAdmin && <b className="dashboard-prompt">View Pending tickets →</b>}
+          <b className="dashboard-prompt">View Pending tickets →</b>
         </button>
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?status=in_progress')}>
+        <button className="kpi dashboard-shortcut" onClick={() => navigate('/tickets?status=in_progress')}>
           <div className="n">{s.in_progress}</div>
           <div className="l"><i className="fa-solid fa-gears" aria-hidden="true" /> In progress</div>
-          {isAdmin && <b className="dashboard-prompt">View In Progress tickets →</b>}
+          <b className="dashboard-prompt">View In Progress tickets →</b>
         </button>
-        <button className={`kpi kpi--ok${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?tab=completed')}>
+        <button className="kpi kpi--ok dashboard-shortcut" onClick={() => navigate('/tickets?tab=completed')}>
           <div className="n">{s.completed}</div>
           <div className="l"><i className="fa-solid fa-circle-check" aria-hidden="true" /> Completed</div>
-          {isAdmin && <b className="dashboard-prompt">View Completed tickets →</b>}
+          <b className="dashboard-prompt">View Completed tickets →</b>
         </button>
-        <button className={`kpi kpi--danger${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?due=overdue')}>
+        <button className="kpi kpi--danger dashboard-shortcut" onClick={() => navigate('/tickets?due=overdue')}>
           <div className="n">{s.overdue}</div>
           <div className="l"><i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Overdue</div>
-          {isAdmin && <b className="dashboard-prompt">View Overdue tickets →</b>}
+          <b className="dashboard-prompt">View Overdue tickets →</b>
         </button>
-        <button className="kpi" disabled={!isAdmin} onClick={() => navigate('/tickets?status=accepted')}>
+        <button className="kpi" onClick={() => navigate('/tickets?status=accepted')}>
           <div className="n">{s.accepted}</div><div className="l"><i className="fa-solid fa-user-check" /> Accepted</div>
         </button>
         <div className="kpi">

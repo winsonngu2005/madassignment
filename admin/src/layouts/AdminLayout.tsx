@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import Welcome from '../components/Welcome';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api as normalApi, USE_MOCK } from '../api';
 import { sandboxApi } from '../api/mock/mockApi';
@@ -25,6 +26,8 @@ export default function AdminLayout() {
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>(user?.duty_status ?? 'on_duty');
   const [sandboxEnabled, setSandboxEnabled] = useState(() => localStorage.getItem(SANDBOX_MODE_KEY) === 'on');
   const sandbox = isAdmin && sandboxEnabled;
+  const [switching, setSwitching] = useState(false);
+  const finishSwitch = useCallback(() => setSwitching(false), []);
   const api = sandbox ? sandboxApi : normalApi;
 
   useEffect(() => { setDutyStatus(user?.duty_status ?? 'on_duty'); }, [user?.id, user?.duty_status]);
@@ -69,8 +72,11 @@ export default function AdminLayout() {
   const isStaff = user?.role === 'staff';
 
   const toggleSandbox = (enabled: boolean) => {
-    setSandboxEnabled(enabled);
+    if (switching) return;
     localStorage.setItem(SANDBOX_MODE_KEY, enabled ? 'on' : 'off');
+    setSwitching(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    setSandboxEnabled(enabled);
+    setMenuOpen(false);
     if (enabled) navigate('/sandbox');
     else navigate('/tickets', { replace: true });
   };
@@ -78,13 +84,21 @@ export default function AdminLayout() {
   return (
     <div className={`shell${sandbox ? ' sandbox-mode' : ''}`}>
       <aside className={`rail${menuOpen ? ' expanded' : ''}`}>
-        <div className="rail-brand">MyHanns
+        <div className="rail-brand">
+          <div className="rail-identity">
+            <div><img src="/images/myhanns-heart.png" alt="" /> MyHanns</div>
+            <p>Welcome back,</p>
+            <div className="rail-profile">
+              <strong>{user?.name}</strong>
+              <span className={isAdmin ? 'role-badge role-badge--admin' : 'role-badge role-badge--worker'}>{isAdmin ? 'Admin' : 'Worker'}</span>
+            </div>
+          </div>
           <button type="button" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
             <i className="fa-solid fa-bars" />
           </button>
         </div>
         <div className="rail-menu">
-          <small>Workspace</small>
+          <small>{sandbox ? 'Sandbox workspace' : 'Workspace'}</small>
           <nav className="sidebar__nav" onClick={() => setMenuOpen(false)}>
             {sandbox && (
               <NavLink to="/sandbox" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title="Demo setup">
@@ -92,7 +106,7 @@ export default function AdminLayout() {
                 <span className="label">Demo setup</span>
               </NavLink>
             )}
-            <NavLink to="/statistics" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title={isAdmin ? 'Dashboard' : 'Statistics'}><i className="fa-solid fa-chart-simple" aria-hidden="true" /><span className="label">{isAdmin ? 'Dashboard' : 'Statistics'}</span></NavLink>
+            <NavLink to="/statistics" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title="Dashboard"><i className="fa-solid fa-chart-simple" aria-hidden="true" /><span className="label">Dashboard</span></NavLink>
             <NavLink
               to="/tickets"
               className={({ isActive }) => `sidebar__link${isActive && !isUnassignedRoute ? ' is-active' : ''}`}
@@ -153,12 +167,10 @@ export default function AdminLayout() {
           </nav>
 
           <div className="rail-foot">
-            {/* profile row + sign out row, aligned as two stacked rows */}
-            <div className="who">
-              <i className="fa-solid fa-circle-user" aria-hidden="true" />
-              <span className="who__name">{user?.name}</span>
-            </div>
-            {isAdmin && !sandbox && <button className="sidebar-action" onClick={() => toggleSandbox(true)}><i className="fa-solid fa-flask" /> Sandbox Mode</button>}
+            {isAdmin && <button className="sidebar-action mode-switch" onClick={() => toggleSandbox(!sandbox)}>
+              <i className="fa-solid fa-flask" aria-hidden="true" />
+              {sandbox ? 'Exit Sandbox' : 'Enter Sandbox'}
+            </button>}
             <button className={`duty-switch sidebar-action${dutyStatus === 'on_duty' ? ' is-on' : ''}`} disabled={sandbox || changingDuty} aria-busy={changingDuty} onClick={() => void toggleDuty()} title="Change duty availability">
               <i className="fa-solid fa-circle" aria-hidden="true" />
               <span className="label">{dutyStatus === 'on_duty' ? 'On Duty' : 'Off Duty'}</span>
@@ -181,8 +193,8 @@ export default function AdminLayout() {
       <main className="content">
         {sandbox && (
           <div className="sandbox-banner">
-            <strong>Sandbox · Local demo data</strong>
-            <button className="btn btn--ghost" onClick={() => toggleSandbox(false)}>Exit Sandbox</button>
+            <strong><i className="fa-solid fa-flask" aria-hidden="true" /> Sandbox mode</strong>
+            <span>Local demo data</span>
           </div>
         )}
         <div className="route-sweep" key={`sweep-${sandbox}-${location.pathname}-${isUnassignedRoute}`} aria-hidden="true" />
@@ -190,6 +202,7 @@ export default function AdminLayout() {
           <Outlet context={{ api, sandbox, unassigned, pendingRequests }} />
         </div>
       </main>
+      {switching && <Welcome mode={sandbox ? 'sandbox' : 'normal'} onDone={finishSwitch} />}
     </div>
   );
 }

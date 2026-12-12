@@ -1,3 +1,4 @@
+import AssistanceDialog from '../components/AssistanceDialog';
 import { sampleCompletionFile } from '../api/mock/db';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -59,11 +60,10 @@ export default function TicketDetailPage() {
     | 'reject'
     | 'edit'
     | 'release'
-    | 'coWorker'
+    | 'assistance'
     | 'moreTime'
     | 'reassignReq'
     | 'cancelReq'
-    | 'support'
     | null
   >(null);
   const [busy, setBusy] = useState(false);
@@ -143,8 +143,6 @@ export default function TicketDetailPage() {
   const [completePhotos, setCompletePhotos] = useState<File[]>([]);
   const [completePreviews, setCompletePreviews] = useState<string[]>([]);
   const [relayTasks, setRelayTasks] = useState<string[]>([]);
-  const [supportStaffId, setSupportStaffId] = useState<number | ''>('');
-  const [supportReason, setSupportReason] = useState('');
 
   useEffect(() => () => completePreviews.forEach(url => URL.revokeObjectURL(url)), [completePreviews]);
 
@@ -158,8 +156,6 @@ export default function TicketDetailPage() {
   const [rejectReason, setRejectReason] = useState('');
 
   // ---- staff request dialog state ----
-  const [coWorkerId, setCoWorkerId] = useState<number | ''>('');
-  const [coWorkerNote, setCoWorkerNote] = useState('');
   const [moreTimeDue, setMoreTimeDue] = useState('');
   const [moreTimeNote, setMoreTimeNote] = useState('');
   const [reassignReason, setReassignReason] = useState('');
@@ -187,6 +183,13 @@ export default function TicketDetailPage() {
     { value: 'normal' as const, label: 'normal' },
     { value: 'low' as const, label: 'low' },
   ];
+
+  const assistanceButton = (
+    <button className="btn btn--primary" disabled={busy} onClick={() => setDialog('assistance')}>
+      <i className="fa-solid fa-handshake-angle" aria-hidden="true" />
+      Request Assistance
+    </button>
+  );
 
   const pendingRequests = (ticket.requests ?? []).filter((r) => r.status === 'pending');
   const handledRequests = (ticket.requests ?? []).filter((r) => r.status !== 'pending');
@@ -315,17 +318,7 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-play" aria-hidden="true" />
                   Start Processing
                 </button>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={() => {
-                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
-                    setDialog('coWorker');
-                  }}
-                >
-                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
-                  Pull a co-worker
-                </button>
+                {assistanceButton}
                 <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
                   <i className="fa-solid fa-ban" aria-hidden="true" />
                   Reject
@@ -338,10 +331,7 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
                   Mark completed
                 </button>
-                <button className="btn btn--primary" disabled={busy} onClick={() => { setSupportStaffId(staff.find((s) => s.id !== user?.id && s.duty_status === 'on_duty' && s.zones.includes(ticket.zone))?.id ?? ''); setSupportReason(''); setDialog('support'); }}>
-                  <i className="fa-solid fa-life-ring" aria-hidden="true" />
-                  Call for Support
-                </button>
+                {assistanceButton}
                 <button
                   className="btn btn--primary"
                   disabled={busy}
@@ -361,17 +351,6 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-circle-xmark" aria-hidden="true" />
                   Ask to cancel
                 </button>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={() => {
-                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
-                    setDialog('coWorker');
-                  }}
-                >
-                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
-                  Pull a co-worker
-                </button>
               </>
             )}
           </div>
@@ -380,7 +359,7 @@ export default function TicketDetailPage() {
         <p style={{ color: 'var(--ink-soft)', margin: '10px 0 0' }}>
           {isAdmin
             ? 'Changes appear in the resident’s ticket history.'
-            : 'Reject / co-worker / extension / reassignment / cancellation requests go to the admin for approval.'}
+            : 'Admin approval is required for co-workers, extensions, reassignment, rejection and cancellation.'}
         </p>
       </div>
 
@@ -790,13 +769,21 @@ export default function TicketDetailPage() {
         </Modal>
       )}
 
-      {dialog === 'support' && (
-        <Modal busy={busy} title="Call for Support / Prerequisite Handling" onClose={() => setDialog(null)}>
-          <div className="info-banner">Your task will pause as blocked. Select an on-duty colleague who covers this ticket’s zone.</div>
-          <div className="field"><span className="lbl">On-duty colleague</span><Dropdown value={supportStaffId} onChange={(value) => setSupportStaffId(value)} ariaLabel="Support colleague" options={staff.filter((s) => s.id !== user?.id && s.duty_status === 'on_duty' && s.zones.includes(ticket.zone)).map((s) => ({ value: s.id, label: `${s.name} · ${s.professions.map((p) => p.replace(/_/g, ' ')).join(', ')}` }))}/></div>
-          <div className="field"><span className="lbl">Prerequisite work needed</span><textarea value={supportReason} onChange={(e) => setSupportReason(e.target.value)} placeholder="e.g. ceiling leak must be fixed before cleaning can continue"/></div>
-          <div className="modal-actions"><button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>Cancel</button><button className="btn btn--primary" disabled={busy || !supportStaffId || !supportReason.trim()} onClick={() => void run(() => api.callForSupport(ticket.id, Number(supportStaffId), supportReason.trim()), 'Support task assigned; current work is blocked until it is completed.')}>Send support task</button></div>
-        </Modal>
+      {dialog === 'assistance' && (
+        <AssistanceDialog
+          ticket={ticket}
+          staff={staff}
+          workerId={user?.id}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onSubmit={(mode, colleague, note) => {
+            if (mode === 'support') {
+              void run(() => api.callForSupport(ticket.id, colleague, note), 'Support assigned. Your work is paused.');
+            } else {
+              void run(() => api.requestCoWorker(ticket.id, colleague, note || undefined), 'Co-worker request sent to the admin.');
+            }
+          }}
+        />
       )}
 
       {dialog === 'reject' && (
@@ -842,55 +829,6 @@ export default function TicketDetailPage() {
             >
               <i className="fa-solid fa-ban" aria-hidden="true" />
               {isAdmin ? 'Reject ticket' : 'Send request'}
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {dialog === 'coWorker' && (
-        <Modal busy={busy} title="Pull a co-worker in" onClose={() => setDialog(null)}>
-          <div className="info-banner">
-            The admin must approve before {`they`} join; after approval both of you appear on the
-            ticket.
-          </div>
-          <div className="field">
-            <span className="lbl">Co-worker</span>
-            <Dropdown
-              value={coWorkerId}
-              onChange={(v) => setCoWorkerId(v)}
-              ariaLabel="Co-worker"
-              options={staff.filter((s) => s.id !== user?.id).map((s) => ({ value: s.id, label: s.name }))}
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Why you need them (optional)</span>
-            <textarea
-              value={coWorkerNote}
-              onChange={(e) => setCoWorkerNote(e.target.value)}
-              placeholder="e.g. needs a licensed electrician for the panel…"
-            />
-          </div>
-          <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-            <button
-              className="btn btn--primary"
-              disabled={busy || !coWorkerId}
-              onClick={() =>
-                void run(
-                  () =>
-                    api.requestCoWorker(
-                      ticket.id,
-                      Number(coWorkerId),
-                      coWorkerNote.trim() || undefined,
-                    ),
-                  'Co-worker request sent to the admin.',
-                )
-              }
-            >
-              <i className="fa-solid fa-user-plus" aria-hidden="true" />
-              Send request
             </button>
           </div>
         </Modal>

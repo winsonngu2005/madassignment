@@ -417,3 +417,17 @@ table.resident-table td[data-label="Phone"] { white-space: normal; }
   .worker-jobs a { gap:8px; }
   .worker-jobs i { margin-left:auto; }
 }
+
+.assistance-options { border: 0; padding: 0; margin: 0 0 18px; min-width: 0; }
+.assistance-options legend { padding: 0; font-weight: 600; }
+.assistance-option {
+  display: flex; align-items: flex-start; gap: 12px; margin-top: 10px;
+  padding: 14px; border: 1px solid #d6dff0; border-radius: 12px; cursor: pointer;
+}
+.assistance-option input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--brand-2); }
+.assistance-option small { display: block; margin-top: 4px; color: var(--ink-soft); line-height: 1.5; }
+.assistance-option:has(:checked) {
+  border-color: var(--brand-2); background: color-mix(in srgb, var(--brand-2) 6%, white);
+}
+.assistance-option:has(:checked) strong { color: var(--brand-2); }
+.assistance-option:has(:disabled) { cursor: default; background: #f3f5fa; color: var(--ink-soft); }

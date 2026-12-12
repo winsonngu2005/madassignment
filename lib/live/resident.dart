@@ -11,6 +11,7 @@ import 'api.dart';
 part 'presentation.dart';
 part 'updates.dart';
 part 'home.dart';
+part 'edit_profile.dart';
 part 'report.dart';
 part 'detail.dart';
 

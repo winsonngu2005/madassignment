@@ -31,9 +31,6 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   String search = '', filter = 'All', error = '';
   List<Data> tickets = [], news = [], posts = [], alerts = [];
   Data catalogue = {};
-  late String name = user['name'], phone = user['phone'] ?? '';
-  late bool enabled = user['alerts'];
-  String current = '', password = '';
   int revision = 0;
   bool refreshing = false;
   @override
@@ -106,20 +103,35 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      final result = await api.call(path, data: data, method: method);
+      final action = path.split('/').last;
+      operation = switch (action) {
+        'hide' => 'Removing message…',
+        'report' => 'Sending report…',
+        _ => null,
+      };
+      final work = api.call(path, data: data, method: method);
+      if (operation == null) {
+        await work;
+      } else {
+        await foreground(context, work);
+      }
       if (!mounted) return;
-      if (path == '/me') {
-        setState(() {
-          user = result;
-          current = password = '';
+      if (operation != null) {
+        message(context, switch (action) {
+          'hide' => 'Message removed',
+          _ => 'Sent to management',
         });
-        message(context, 'Profile updated');
       }
       await refresh();
     } catch (e) {
       if (mounted) message(context, e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          operation = null;
+        });
+      }
     }
   }
 
@@ -489,50 +501,65 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   }
 
   List<Widget> profile() => [
-    heading(user['email']),
-    field('Full name', (v) => name = v, initial: name),
-    field('Phone', (v) => phone = v, initial: phone),
-    SwitchListTile(
-      title: const Text('Receive inbox updates'),
-      value: enabled,
-      onChanged: (v) => setState(() => enabled = v),
-    ),
-    ExpansionTile(
-      key: ValueKey(user),
-      title: const Text('Change password'),
-      children: [
-        field('Current password', (v) => current = v, secret: true),
-        field('New password', (v) => password = v, secret: true),
-      ],
-    ),
-    FilledButton(
-      onPressed: busy
-          ? null
-          : () => mutate('/me', {
-              'name': name,
-              'phone': phone,
-              'alerts': enabled,
-              if (password.isNotEmpty) ...{
-                'current': current,
-                'password': password,
+    panel([
+      Row(
+        children: [
+          symbol(Icons.person_outline),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(user['name'], style: titleStyle),
+                Text(user['email'], style: secondary),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ]),
+    Card(
+      child: ListTile(
+        leading: const Icon(Icons.edit_outlined, color: blue),
+        title: const Text('Edit profile'),
+        subtitle: const Text('Personal details, inbox and password'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: busy
+            ? null
+            : () async {
+                final updated = await Navigator.push<Data>(
+                  context,
+                  MaterialPageRoute(builder: (_) => _EditProfile(api, user)),
+                );
+                if (!mounted || updated == null) return;
+                setState(() => user = updated);
+                message(context, 'Profile updated');
+                await refresh();
               },
-            }, method: 'PATCH'),
-      child: const Text('Save profile'),
+      ),
     ),
     TextButton(
-      onPressed: () async {
-        try {
-          await api.call('/auth/logout', data: {});
-        } catch (e) {
-          if (mounted) {
-            message(
-              context,
-              'Signed out locally. The server session may remain active.',
-            );
-          }
-        }
-        if (mounted) await widget.clear();
-      },
+      style: TextButton.styleFrom(foregroundColor: danger),
+      onPressed: busy
+          ? null
+          : () async {
+              setState(() {
+                busy = true;
+                operation = 'Signing out…';
+              });
+              try {
+                await foreground(context, api.call('/auth/logout', data: {}));
+              } catch (e) {
+                if (mounted) {
+                  message(
+                    context,
+                    'Signed out locally. The server session may remain active.',
+                    warning: true,
+                  );
+                }
+              }
+              if (mounted) await widget.clear();
+            },
       child: const Text('Sign out'),
     ),
   ];

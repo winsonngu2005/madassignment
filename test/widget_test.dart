@@ -109,7 +109,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(MaterialApp(home: Detail(api, 1)));
       await tester.pumpAndSettle();
-      expect(find.textContaining('pending'), findsOneWidget);
+      expect(find.textContaining('Pending'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
       expect(checks, 1);
       final baseline = reads;
@@ -118,7 +118,7 @@ void main() {
       revision++;
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      expect(find.textContaining('in progress'), findsOneWidget);
+      expect(find.textContaining('In progress'), findsOneWidget);
       final last = checks;
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 4));

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
-import { api, USE_MOCK } from '../api';
+import { USE_MOCK } from '../api';
+import { useWorkspace } from '../api/workspace';
 import Chart from '../components/Chart';
 import type { Stats } from '../models';
 import { useAuth } from '../auth';
@@ -15,6 +16,8 @@ const CAT_COLORS: Record<string, string> = {
 const colorOf = (code: string) => CAT_COLORS[code] ?? '#6366f1';
 
 export default function StatisticsPage() {
+  const { api, sandbox } = useWorkspace();
+  const filterStorage = sandbox ? sessionStorage : localStorage;
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -25,7 +28,7 @@ export default function StatisticsPage() {
       .getStats()
       .then(setStats)
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load statistics.'));
-  }, []);
+  }, [api]);
 
   const printReport = () => {
     window.print();
@@ -112,7 +115,7 @@ export default function StatisticsPage() {
         <div className="left">
           <h1>
             {isAdmin ? 'Admin Dashboard' : 'Statistics'}
-            <span className="mock-flag">{USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
+            <span className="mock-flag">{sandbox || USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
           </h1>
           <p>{isAdmin ? 'Monitor ticket workload and service performance.' : 'Derived live from tickets and status logs — figures update after every triage action.'}</p>
         </div>
@@ -125,27 +128,27 @@ export default function StatisticsPage() {
       </div>
 
       <div className="kpi-grid">
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (localStorage.setItem('myhanns_ticket_status_filter', 'all'), navigate('/tickets'))}>
+        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'all'), navigate('/tickets'))}>
           <div className="n">{s.total}</div>
           <div className="l"><i className="fa-solid fa-inbox" aria-hidden="true" /> Total tickets</div>
           {isAdmin && <b className="dashboard-prompt">View Total tickets →</b>}
         </button>
-        <button className={`kpi kpi--warn${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (localStorage.setItem('myhanns_ticket_status_filter', 'pending'), navigate('/tickets'))}>
+        <button className={`kpi kpi--warn${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'pending'), navigate('/tickets'))}>
           <div className="n">{s.pending}</div>
           <div className="l"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Pending</div>
           {isAdmin && <b className="dashboard-prompt">View Pending tickets →</b>}
         </button>
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (localStorage.setItem('myhanns_ticket_status_filter', 'in_progress'), navigate('/tickets'))}>
+        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'in_progress'), navigate('/tickets'))}>
           <div className="n">{s.in_progress}</div>
           <div className="l"><i className="fa-solid fa-gears" aria-hidden="true" /> In progress</div>
           {isAdmin && <b className="dashboard-prompt">View In Progress tickets →</b>}
         </button>
-        <button className={`kpi kpi--ok${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (localStorage.setItem('myhanns_ticket_status_filter', 'completed'), navigate('/tickets'))}>
+        <button className={`kpi kpi--ok${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'completed'), navigate('/tickets'))}>
           <div className="n">{s.completed}</div>
           <div className="l"><i className="fa-solid fa-circle-check" aria-hidden="true" /> Completed</div>
           {isAdmin && <b className="dashboard-prompt">View Completed tickets →</b>}
         </button>
-        <button className={`kpi kpi--danger${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (localStorage.setItem('myhanns_ticket_status_filter', 'overdue'), navigate('/tickets'))}>
+        <button className={`kpi kpi--danger${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'overdue'), navigate('/tickets'))}>
           <div className="n">{s.overdue}</div>
           <div className="l"><i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Overdue</div>
           {isAdmin && <b className="dashboard-prompt">View Overdue tickets →</b>}

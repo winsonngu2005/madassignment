@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { api as normalApi } from '../api';
+import { sandboxApi } from '../api/mock/mockApi';
 import { useAuth } from '../auth';
 import type { DutyStatus } from '../models';
 import { toast } from '../util';
-import SandboxPanel from '../pages/SandboxPanel';
+
+const SANDBOX_MODE_KEY = 'myhanns_sandbox_mode';
 
 export default function AdminLayout() {
   const { user, logout, isAdmin } = useAuth();
@@ -14,9 +16,17 @@ export default function AdminLayout() {
   const [unassigned, setUnassigned] = useState(0);
   const [pendingRequests, setPendingRequests] = useState(0);
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>(user?.duty_status ?? 'on_duty');
-  const [sandbox, setSandbox] = useState(localStorage.getItem('myhanns_sandbox_mode') === 'on');
+  const [sandboxEnabled, setSandboxEnabled] = useState(() => localStorage.getItem(SANDBOX_MODE_KEY) === 'on');
+  const sandbox = isAdmin && sandboxEnabled;
+  const api = sandbox ? sandboxApi : normalApi;
 
   useEffect(() => { setDutyStatus(user?.duty_status ?? 'on_duty'); }, [user?.id, user?.duty_status]);
+
+  useEffect(() => {
+    if (!sandbox) return;
+    document.documentElement.classList.add('sandbox-theme');
+    return () => document.documentElement.classList.remove('sandbox-theme');
+  }, [sandbox]);
 
   const toggleDuty = async () => {
     if (sandbox) return;
@@ -31,37 +41,34 @@ export default function AdminLayout() {
     }
   };
 
-  const refreshBadges = useCallback(() => {
-    void api
-      .listTickets({ scope: 'unassigned' })
-      .then((tickets) => setUnassigned(tickets.length))
-      .catch(() => undefined);
-    if (isAdmin) {
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    const refreshBadges = () => {
+      void api
+        .listTickets({ scope: 'unassigned' })
+        .then((tickets) => { if (active) setUnassigned(tickets.length); })
+        .catch(() => undefined);
       void api
         .listRequests()
-        .then((list) => setPendingRequests(list.length))
+        .then((list) => { if (active) setPendingRequests(list.length); })
         .catch(() => undefined);
-    }
-  }, [isAdmin]);
-
-  // refresh badge counts on mount and whenever the route changes
-  // (every completed action re-renders the outlet and re-triggers this)
-  useEffect(() => {
+    };
     refreshBadges();
-  }, [refreshBadges, location.pathname, location.search]);
-
-  // keep badges fresh without a reload
-  useEffect(() => {
     const id = window.setInterval(refreshBadges, 2_000);
-    return () => window.clearInterval(id);
-  }, [refreshBadges]);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [api, isAdmin, location.pathname, location.search]);
 
   const isStaff = user?.role === 'staff';
 
   const toggleSandbox = (enabled: boolean) => {
-    setSandbox(enabled);
-    localStorage.setItem('myhanns_sandbox_mode', enabled ? 'on' : 'off');
-    window.dispatchEvent(new Event('myhanns-sandbox-change'));
+    setSandboxEnabled(enabled);
+    localStorage.setItem(SANDBOX_MODE_KEY, enabled ? 'on' : 'off');
+    if (enabled) navigate('/sandbox');
+    else if (location.pathname === '/sandbox') navigate('/tickets', { replace: true });
   };
 
   return (
@@ -78,6 +85,12 @@ export default function AdminLayout() {
           </div>
 
           <nav className="sidebar__nav">
+            {sandbox && (
+              <NavLink to="/sandbox" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title="Sandbox Tickets">
+                <i className="fa-solid fa-flask" aria-hidden="true" />
+                <span className="label">Sandbox Tickets</span>
+              </NavLink>
+            )}
             <NavLink to="/statistics" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title={isAdmin ? 'Dashboard' : 'Statistics'}><i className="fa-solid fa-chart-simple" aria-hidden="true" /><span className="label">{isAdmin ? 'Dashboard' : 'Statistics'}</span></NavLink>
             <NavLink
               to="/tickets"
@@ -144,6 +157,7 @@ export default function AdminLayout() {
             <button
               className="btn btn--sm sidebar-action"
               onClick={() => {
+                if (sandbox) localStorage.removeItem(SANDBOX_MODE_KEY);
                 logout();
                 navigate('/login');
               }}
@@ -156,7 +170,13 @@ export default function AdminLayout() {
         </div>
       </aside>
       <main className="content">
-        {sandbox ? <SandboxPanel onExit={() => toggleSandbox(false)} /> : <Outlet />}
+        {sandbox && (
+          <div className="sandbox-banner">
+            <strong>Sandbox Mode · isolated local data</strong>
+            <button className="btn btn--ghost" onClick={() => toggleSandbox(false)}>Exit Sandbox</button>
+          </div>
+        )}
+        <Outlet key={sandbox ? 'sandbox' : 'normal'} context={{ api, sandbox }} />
       </main>
     </div>
   );

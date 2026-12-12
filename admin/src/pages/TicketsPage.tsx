@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { useWorkspace } from '../api/workspace';
 import Dropdown from '../components/Dropdown';
 import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
@@ -24,6 +24,8 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const STATUS_LABEL: Record<TicketStatus, string> = { pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
+  const { api, sandbox } = useWorkspace();
+  const filterStorage = sandbox ? sessionStorage : localStorage;
   const navigate = useNavigate();
   const { isAdmin, user } = useAuth();
   const [params] = useSearchParams();
@@ -43,16 +45,16 @@ export default function TicketsPage() {
   const [sort, setSort] = useState<SortKey>('priority');
   const [rowEdits, setRowEdits] = useState<Record<number, { assigneeId?: number; dueChoice?: string }>>({});
   const [pinnedTicketId, setPinnedTicketId] = useState<number | null>(() => {
-    const saved = Number(localStorage.getItem('myhanns_last_unassigned_ticket'));
+    const saved = Number(filterStorage.getItem('myhanns_last_unassigned_ticket'));
     return Number.isFinite(saved) && saved > 0 ? saved : null;
   });
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [staff, setStaff] = useState<User[]>([]);
   useEffect(() => {
-    const requested = localStorage.getItem('myhanns_ticket_status_filter');
-    if (requested !== null) { if (requested === 'overdue') setDueBucket('overdue'); else setStatus(requested === 'all' ? '' : requested as TicketStatus | ''); localStorage.removeItem('myhanns_ticket_status_filter'); }
-  }, []);
+    const requested = filterStorage.getItem('myhanns_ticket_status_filter');
+    if (requested !== null) { if (requested === 'overdue') setDueBucket('overdue'); else setStatus(requested === 'all' ? '' : requested as TicketStatus | ''); filterStorage.removeItem('myhanns_ticket_status_filter'); }
+  }, [filterStorage]);
 
   // deep link support: /tickets?scope=unassigned from the sidebar badge
   const scope = params.get('scope') === 'unassigned' ? ('unassigned' as const) : undefined;
@@ -68,15 +70,15 @@ export default function TicketsPage() {
         .then((list) => setStaff(list as User[]))
         .catch(() => undefined);
     }
-  }, [isAdmin]);
+  }, [api, isAdmin]);
 
   const hasFilters = Boolean(status || priority || category || zone || assignee || dueBucket || search.trim());
   useEffect(() => {
     if (scope !== 'unassigned' || hasFilters) {
       setPinnedTicketId(null);
-      localStorage.removeItem('myhanns_last_unassigned_ticket');
+      filterStorage.removeItem('myhanns_last_unassigned_ticket');
     }
-  }, [scope, hasFilters]);
+  }, [filterStorage, scope, hasFilters]);
 
   const reload = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -103,7 +105,7 @@ export default function TicketsPage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [status, priority, category, zone, assignee, search, scope, dueBucket, completionTab]);
+  }, [api, status, priority, category, zone, assignee, search, scope, dueBucket, completionTab]);
 
   // debounce search
   useEffect(() => {
@@ -295,7 +297,7 @@ export default function TicketsPage() {
               </thead>
               <tbody>
                 {sorted.map((t) => (
-                  <tr key={t.id} className={scope === 'unassigned' && !hasFilters && pinnedTicketId === t.id ? 'ticket-row-pinned' : undefined} onClick={() => { if (scope === 'unassigned' && !hasFilters) { setPinnedTicketId(t.id); localStorage.setItem('myhanns_last_unassigned_ticket', String(t.id)); } navigate(`/tickets/${t.id}`); }}>
+                  <tr key={t.id} className={scope === 'unassigned' && !hasFilters && pinnedTicketId === t.id ? 'ticket-row-pinned' : undefined} onClick={() => { if (scope === 'unassigned' && !hasFilters) { setPinnedTicketId(t.id); filterStorage.setItem('myhanns_last_unassigned_ticket', String(t.id)); } navigate(`/tickets/${t.id}`); }}>
                     <td className="mono">
                       {t.ticket_no}
                       {t.is_demo && <span className="badge badge--demo">DEMO</span>}

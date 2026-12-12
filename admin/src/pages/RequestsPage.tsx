@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { useWorkspace } from '../api/workspace';
 import { toast } from '../util';
 import type { TicketRequest } from '../models';
 
@@ -20,6 +20,7 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default function RequestsPage() {
+  const { api } = useWorkspace();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -35,7 +36,7 @@ export default function RequestsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     void reload();

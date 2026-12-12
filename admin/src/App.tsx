@@ -3,6 +3,7 @@ import { useAuth } from './auth';
 import AdminLayout from './layouts/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import RequestsPage from './pages/RequestsPage';
+import SandboxPanel from './pages/SandboxPanel';
 import StatisticsPage from './pages/StatisticsPage';
 import StaffZonesPage from './pages/StaffZonesPage';
 import TicketDetailPage from './pages/TicketDetailPage';
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="tickets/:id" element={<TicketDetailPage />} />
         <Route path="statistics" element={<StatisticsPage />} />
         <Route path="zones" element={<StaffZonesPage />} />
+        <Route path="sandbox" element={<SandboxPanel />} />
         <Route
           path="requests"
           element={

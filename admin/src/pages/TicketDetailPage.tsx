@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { api } from '../api';
+import { useWorkspace } from '../api/workspace';
 import Modal from '../components/Modal';
 import PhotoViewer from '../components/PhotoViewer';
 import PriorityTag from '../components/PriorityTag';
@@ -38,6 +38,7 @@ const REQ_LABEL: Record<string, string> = {
 };
 
 export default function TicketDetailPage() {
+  const { api } = useWorkspace();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user, isAdmin } = useAuth();
@@ -74,7 +75,7 @@ export default function TicketDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [ticketId]);
+  }, [api, ticketId]);
 
   useEffect(() => {
     void load();
@@ -82,7 +83,7 @@ export default function TicketDetailPage() {
 
   useEffect(() => {
     void api.listStaff().then(setStaff).catch(() => undefined);
-  }, []);
+  }, [api]);
 
   const ticket = bundle?.ticket;
   const slaHours = ticket?.category_code

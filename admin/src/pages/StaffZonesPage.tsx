@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { useWorkspace } from '../api/workspace';
 import { PROFESSIONS, professionLabel } from '../api/professions';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
@@ -9,6 +9,7 @@ import { toast } from '../util';
 type ZoneTab = '' | 'A' | 'B';
 
 export default function StaffZonesPage() {
+  const { api } = useWorkspace();
   const { user, isAdmin } = useAuth();
   const [staff, setStaff] = useState<User[]>([]);
   const [zoneTab, setZoneTab] = useState<ZoneTab>('');
@@ -43,7 +44,7 @@ export default function StaffZonesPage() {
         }
       })
       .catch(() => undefined);
-  }, [user?.id]);
+  }, [api, user?.id]);
 
   useEffect(() => {
     refresh();

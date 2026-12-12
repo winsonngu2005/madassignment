@@ -29,13 +29,11 @@ import { USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
 import { Db, buildSeed, iso } from './db';
 
-const DB_KEY = 'cst_admin_mock_db_v2'; // v2: new assignment model — old db discarded
-
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 
-function load(): Db {
+function load(databaseKey: string): Db {
   try {
-    const raw = localStorage.getItem(DB_KEY);
+    const raw = localStorage.getItem(databaseKey);
     if (raw) {
       const db = JSON.parse(raw) as Db;
       // schema guard: users added in v2 carry professions/zones
@@ -76,7 +74,7 @@ function load(): Db {
             changed = true;
           }
         });
-        if (changed) save(db);
+        if (changed) save(databaseKey, db);
         return db;
       }
     }
@@ -84,12 +82,12 @@ function load(): Db {
     /* corrupted — reseed */
   }
   const db = buildSeed();
-  save(db);
+  save(databaseKey, db);
   return db;
 }
 
-function save(db: Db) {
-  localStorage.setItem(DB_KEY, JSON.stringify(db));
+function save(databaseKey: string, db: Db) {
+  localStorage.setItem(databaseKey, JSON.stringify(db));
 }
 
 interface Actor {
@@ -116,9 +114,8 @@ function assertAdmin(actor: Actor | null): void {
   if (!actor || actor.role !== 'admin') throw new Error('This action requires an administrator account.');
 }
 
-function assertStaff(actor: Actor | null): User {
+function assertStaff(db: Db, actor: Actor | null): User {
   if (!actor || actor.role !== 'staff') throw new Error('This action requires a staff account.');
-  const db = load();
   const u = db.users.find((x) => x.id === actor.id && x.role === 'staff');
   if (!u) throw new Error('Staff account not found.');
   return u;
@@ -292,9 +289,9 @@ function staffCanSee(db: Db, t: Ticket, staff: User): boolean {
   return false;
 }
 
-export const mockApi = {
+const createMockApi = (databaseKey: string) => ({
   async login(email: string, password: string): Promise<LoginResult> {
-    const db = load();
+    const db = load(databaseKey);
     const user = db.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
     if (!user || password !== 'password123') {
       throw new Error('Invalid email or password.');
@@ -306,11 +303,11 @@ export const mockApi = {
   },
 
   async listStaff(): Promise<User[]> {
-    return load().users.filter((u) => u.role === 'staff');
+    return load(databaseKey).users.filter((u) => u.role === 'staff');
   },
 
   async addStaff(payload: NewStaffPayload): Promise<User> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     if (!payload.name.trim() || !payload.email.trim() || !payload.password) {
       throw new Error('Name, email and password are required.');
@@ -329,13 +326,13 @@ export const mockApi = {
       zones: payload.zones,
     };
     db.users.push(user);
-    save(db);
+    save(databaseKey, db);
     return user;
   },
 
   /** Staff edits their own professions / zones; admin edits anyone. */
   async updateStaff(id: number, patch: import('../../models').StaffPatch): Promise<User> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     const target = db.users.find((u) => u.id === id && u.role === 'staff');
     if (!target) throw new Error('Staff not found.');
@@ -352,12 +349,12 @@ export const mockApi = {
     }
     if (patch.phone !== undefined) target.phone = patch.phone.trim();
     rematchAutoTickets(db, id);
-    save(db);
+    save(databaseKey, db);
     return target;
   },
 
   async deleteStaff(id: number): Promise<void> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const index = db.users.findIndex((u) => u.id === id && u.role === 'staff');
     if (index < 0) throw new Error('Staff not found.');
@@ -375,11 +372,11 @@ export const mockApi = {
         : task);
     });
     db.users.splice(index, 1);
-    save(db);
+    save(databaseKey, db);
   },
 
   async updateDutyStatus(id: number, dutyStatus: DutyStatus): Promise<User> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     const target = db.users.find((u) => u.id === id && (u.role === 'staff' || u.role === 'admin'));
     if (!target) throw new Error('Account not found.');
@@ -407,16 +404,16 @@ export const mockApi = {
       }
     });
     db.tickets.forEach((ticket) => { if (ticket.status === 'pending' && !ticket.assignee_id) autoAssign(db, ticket); });
-    save(db);
+    save(databaseKey, db);
     return target;
   },
 
   async listCategories(): Promise<Category[]> {
-    return load().categories;
+    return load(databaseKey).categories;
   },
 
   async listTickets(filter: TicketFilter): Promise<Ticket[]> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     let list = db.tickets;
 
@@ -425,7 +422,7 @@ export const mockApi = {
     list.forEach((t) => {
       if (autoAssign(db, t)) mutated = true;
     });
-    if (mutated) save(db);
+    if (mutated) save(databaseKey, db);
 
     if (actor?.role === 'staff') {
       const me = db.users.find((u) => u.id === actor.id);
@@ -457,29 +454,29 @@ export const mockApi = {
 
   /** Count of pending tickets without an assignee — feeds the red badge. */
   async unassignedCount(): Promise<number> {
-    const db = load();
+    const db = load(databaseKey);
     return db.tickets.filter((t) => t.status === 'pending' && !t.assignee_id && !t.is_public && !t.offered_staff_ids?.length).length;
   },
 
   async getTicket(id: number): Promise<TicketBundle> {
-    return bundleOf(load(), id);
+    return bundleOf(load(databaseKey), id);
   },
 
   async deleteTicket(id: number): Promise<void> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const ticketIndex = db.tickets.findIndex((ticket) => ticket.id === id);
     if (ticketIndex < 0) throw new Error('Ticket not found.');
     db.tickets.splice(ticketIndex, 1);
     db.logs = db.logs.filter((log) => log.ticket_id !== id);
     db.ratings = db.ratings.filter((rating) => rating.ticket_id !== id);
-    save(db);
+    save(databaseKey, db);
   },
 
   // ---- triage actions ------------------------------------------------------
 
   async acceptTicket(id: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -509,13 +506,13 @@ export const mockApi = {
     t.updated_at = at;
     t.due_at = t.due_at ?? dueFromSla(slaFor(db, t));
     pushLog(db, t, 'pending', 'accepted', 'Ticket accepted — confirmed within community jurisdiction.');
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   /** Admin forces the staff to accept (Pending -> Accepted, keep assignee). */
   async forceAccept(id: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -532,12 +529,12 @@ export const mockApi = {
       if (r.type === 'reject_review' && r.status === 'pending') r.status = 'rejected';
     });
     pushLog(db, t, 'pending', 'accepted', `Admin forced ${t.assignee_name} to accept this ticket.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async assignTicket(id: number, payload: AssignPayload): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'pending' && t.status !== 'accepted' && t.status !== 'in_progress') {
@@ -562,13 +559,13 @@ export const mockApi = {
     }
     t.updated_at = at;
     pushLog(db, t, from, t.status, `Assigned to ${staff.name} (priority: ${t.priority}, due by ${t.due_at}).${payload.note ? ' ' + payload.note : ''}`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   /** Admin: edit the responsible staff / target / priority / note (Pending). */
   async editTicket(id: number, payload: EditTicketPayload): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -598,12 +595,12 @@ export const mockApi = {
     }
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `Admin edited ticket: ${changes.join('; ') || 'no field changed'}.${payload.note ? ' ' + payload.note : ''}`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async startTicket(id: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -619,13 +616,13 @@ export const mockApi = {
     t.due_at = t.due_at ?? dueFromSla(slaFor(db, t));
     t.updated_at = at;
     pushLog(db, t, from, 'in_progress', 'Work started — resolving the issue.');
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async callForSupport(id: number, helperId: number, reason: string): Promise<TicketBundle> {
-    const db = load();
-    const worker = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const worker = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'in_progress' || t.assignee_id !== worker.id) throw new Error('Only the assigned staff member can call for support on an in-progress ticket.');
@@ -648,12 +645,12 @@ export const mockApi = {
     }
     t.updated_at = iso(new Date());
     pushLog(db, t, 'in_progress', 'in_progress', `Support requested by ${worker.name}: ${reason.trim()}. Assigned to ${helper.name}.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async completeTicket(id: number, payload: CompletePayload): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     const actor = currentActor();
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -718,12 +715,12 @@ export const mockApi = {
     }
     t.updated_at = at;
     pushLog(db, t, 'in_progress', t.status, `${payload.note?.trim() || 'Work completed.'}${relayDescription(payload.relay_tasks ?? [])}`, photos);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async rejectTicket(id: number, payload: RejectPayload): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'pending' && t.status !== 'accepted') {
@@ -739,7 +736,7 @@ export const mockApi = {
       if (r.type === 'reject_review' && r.status === 'pending') r.status = 'approved';
     });
     pushLog(db, t, from, 'rejected', `Rejected: ${payload.reason.trim()}`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
@@ -747,8 +744,8 @@ export const mockApi = {
 
   /** Staff asks the admin to review their rejection. */
   async requestRejectReview(id: number, reason: string): Promise<TicketBundle> {
-    const db = load();
-    const staff = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const staff = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.assignee_id !== staff.id) throw new Error('Only the responsible staff can reject.');
@@ -759,14 +756,14 @@ export const mockApi = {
     newRequest(db, t, 'reject_review', { reason: reason.trim() });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} requested rejection: ${reason.trim()} — waiting for admin review.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   /** Staff pulls a co-worker in; the co-worker joins only after admin approval. */
   async requestCoWorker(id: number, toStaffId: number, reason?: string): Promise<TicketBundle> {
-    const db = load();
-    const staff = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const staff = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'accepted' && t.status !== 'in_progress') {
@@ -778,13 +775,13 @@ export const mockApi = {
     newRequest(db, t, 'co_worker', { to_staff_id: to.id, to_staff_name: to.name, reason: reason?.trim() || null });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} requested ${to.name} to work together on this ticket — waiting for admin approval.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async requestMoreTime(id: number, newDueAt: string, reason?: string): Promise<TicketBundle> {
-    const db = load();
-    const staff = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const staff = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'in_progress') throw new Error(`More time can be requested only on in-progress tickets (current: ${t.status}).`);
@@ -792,13 +789,13 @@ export const mockApi = {
     newRequest(db, t, 'more_time', { new_due_at: newDueAt, reason: reason?.trim() || null });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} requested an extension to ${newDueAt} — waiting for admin approval.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async requestReassign(id: number, reason: string): Promise<TicketBundle> {
-    const db = load();
-    const staff = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const staff = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'in_progress') throw new Error(`A reassignment can be requested only on in-progress tickets (current: ${t.status}).`);
@@ -806,13 +803,13 @@ export const mockApi = {
     newRequest(db, t, 'reassign', { reason: reason.trim() });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} asked to be replaced: ${reason.trim()} — waiting for admin review.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async requestCancel(id: number, reason: string): Promise<TicketBundle> {
-    const db = load();
-    const staff = assertStaff(currentActor());
+    const db = load(databaseKey);
+    const staff = assertStaff(db, currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'in_progress') throw new Error(`Cancellation can be requested only on in-progress tickets (current: ${t.status}).`);
@@ -820,14 +817,14 @@ export const mockApi = {
     newRequest(db, t, 'cancel', { reason: reason.trim() });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} requested cancellation: ${reason.trim()} — waiting for admin review.`);
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   /** Approve a staff request. co_worker adds the co-assignee, reject_review
    *  rejects the ticket; more_time shifts the due date. */
   async approveRequest(ticketId: number, requestId: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const t = db.tickets.find((x) => x.id === ticketId);
     if (!t) throw new Error('Ticket not found.');
@@ -878,12 +875,12 @@ export const mockApi = {
         pushLog(db, t, t.status, t.status, `Admin approved ${who}'s ${req.type} request.`);
     }
     t.updated_at = iso(new Date());
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, ticketId);
   },
 
   async rejectRequest(ticketId: number, requestId: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const t = db.tickets.find((x) => x.id === ticketId);
     if (!t) throw new Error('Ticket not found.');
@@ -897,13 +894,13 @@ export const mockApi = {
       pushLog(db, t, t.status, t.status, `Admin declined ${req.from_staff_name}'s ${req.type} request.`);
     }
     t.updated_at = iso(new Date());
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, ticketId);
   },
 
   /** All pending staff requests across all tickets (admin inbox). */
   async listRequests(): Promise<{ ticket_id: number; ticket_no: string; ticket_title: string; request: TicketRequest }[]> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const out: { ticket_id: number; ticket_no: string; ticket_title: string; request: TicketRequest }[] = [];
     db.tickets.forEach((t) => {
@@ -916,7 +913,7 @@ export const mockApi = {
 
   /** Staff: drop an assigned ticket back into the public pool (admin action). */
   async releaseToPool(id: number): Promise<TicketBundle> {
-    const db = load();
+    const db = load(databaseKey);
     assertAdmin(currentActor());
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
@@ -933,16 +930,19 @@ export const mockApi = {
     t.status = 'pending';
     t.updated_at = iso(new Date());
     pushLog(db, t, from, 'pending', 'Admin released the ticket to the public pool — any staff can take it.');
-    save(db);
+    save(databaseKey, db);
     return bundleOf(db, id);
   },
 
   async getStats(): Promise<Stats> {
-    const db = load();
+    const db = load(databaseKey);
     return computeStatsFor(db.tickets, db.categories, db.ratings);
   },
 
   async resetDemo(): Promise<void> {
-    localStorage.removeItem(DB_KEY);
+    localStorage.removeItem(databaseKey);
   },
-};
+});
+
+export const mockApi = createMockApi('cst_admin_mock_db_v2');
+export const sandboxApi = createMockApi('myhanns_sandbox_mock_db_v1');

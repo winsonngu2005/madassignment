@@ -16,7 +16,7 @@ class Home extends StatefulWidget {
   State<Home> createState() => _Home();
 }
 
-class _Home extends State<Home> {
+class _Home extends State<Home> with LiveUpdates<Home> {
   ResidentApi get api => widget.api;
   late Data user = widget.user;
   int tab = 0;
@@ -29,6 +29,13 @@ class _Home extends State<Home> {
   String current = '', password = '';
   int revision = 0;
   bool refreshing = false;
+  @override
+  ResidentApi get updatesApi => api;
+  @override
+  bool get updatesPaused => busy || refreshing || loading;
+  @override
+  Future<void> reloadVisibleData() => refresh(background: true);
+
   @override
   void initState() {
     super.initState();

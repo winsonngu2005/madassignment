@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/widgets/approximate_location_map.dart';
 import 'api.dart';
+part 'updates.dart';
 part 'home.dart';
 part 'report.dart';
 part 'detail.dart';

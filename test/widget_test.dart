@@ -68,6 +68,63 @@ void main() {
     await tap('Sign out');
     expect(find.text('Sign in'), findsOneWidget);
   });
+  testWidgets(
+    'Visible detail updates without tapping Refresh and stops after disposal',
+    (tester) async {
+      var revision = 1;
+      var checks = 0;
+      var reads = 0;
+      final api = ResidentApi(
+        client: MockClient((req) async {
+          final signal = req.url.path.endsWith('/changes');
+          if (signal) {
+            checks++;
+          } else {
+            reads++;
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': signal
+                  ? revision.toString()
+                  : {
+                      'ticket': {
+                        'version': revision,
+                        'ticket_no': 'CS-1',
+                        'title': 'Lamp',
+                        'category_name': 'Lighting',
+                        'priority': 'normal',
+                        'zone': 'A',
+                        'location_desc': 'Lobby',
+                        'photo_urls': [],
+                        'status': revision == 1 ? 'pending' : 'in_progress',
+                      },
+                      'logs': [],
+                    },
+            }),
+            200,
+          );
+        }),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(MaterialApp(home: Detail(api, 1)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('pending'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(checks, 1);
+      final baseline = reads;
+      await tester.pump(const Duration(seconds: 3));
+      expect(reads, baseline);
+      revision++;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('in progress'), findsOneWidget);
+      final last = checks;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 4));
+      expect(checks, last);
+    },
+  );
   test('Repair review is distinct from confirmed completion', () {
     expect(reviewing({'acceptance_status': 'awaiting_acceptance'}), isTrue);
     expect(reviewing({'acceptance_status': 'accepted'}), isFalse);

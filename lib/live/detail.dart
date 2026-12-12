@@ -8,11 +8,45 @@ class Detail extends StatefulWidget {
   State<Detail> createState() => _Detail();
 }
 
-class _Detail extends State<Detail> {
+class _Detail extends State<Detail> with LiveUpdates<Detail> {
   Data? bundle;
   String error = '', comment = '';
   int stars = 0;
   bool busy = false;
+  int generation = 0;
+
+  @override
+  ResidentApi get updatesApi => widget.api;
+  @override
+  bool get updatesPaused => busy;
+  @override
+  Future<void> reloadVisibleData() async {
+    final current = generation;
+    try {
+      final next = await widget.api.call('/tickets/${widget.id}');
+      if (!mounted ||
+          generation != current ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      if (bundle == null ||
+          bundle?['ticket']['version'] != next['ticket']['version'] ||
+          error.isNotEmpty) {
+        setState(() {
+          bundle = next;
+          error = '';
+        });
+      }
+    } on ApiFailure catch (e) {
+      if (e.status != 404) rethrow;
+      if (mounted && generation == current) {
+        setState(() {
+          bundle = null;
+          error = e.message;
+        });
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -22,6 +56,7 @@ class _Detail extends State<Detail> {
 
   Future<void> load([String? action, Data? data]) async {
     if (busy) return;
+    generation++;
     setState(() {
       busy = true;
       error = '';

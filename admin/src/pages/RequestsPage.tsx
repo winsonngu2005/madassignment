@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
-import { toast } from '../util';
+import { toast, withProgress } from '../util';
 import type { TicketRequest } from '../models';
 
 interface Row {
@@ -22,15 +22,17 @@ const TYPE_LABEL: Record<string, string> = {
 export default function RequestsPage() {
   const { api } = useWorkspace();
   const [rows, setRows] = useState<Row[]>([]);
+  const [decision, setDecision] = useState<{id: number; approve: boolean} | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (manual = false) => {
     setLoading(true);
     setError('');
     try {
-      setRows(await api.listRequests());
+      const request = api.listRequests();
+      setRows(await (manual ? withProgress(request) : request));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load requests.');
     } finally {
@@ -43,18 +45,23 @@ export default function RequestsPage() {
   }, [reload]);
 
   const decide = async (ticketId: number, requestId: number, approve: boolean) => {
+    const row = rows.find(r => r.request.id === requestId && r.ticket_id === ticketId);
+    if (!row || !window.confirm(`${approve ? 'Approve' : 'Decline'} “${TYPE_LABEL[row.request.type]}” for ${row.ticket_no} · ${row.ticket_title}?`)) return;
+    setDecision({id: requestId, approve});
     try {
-      const bundle = approve
-        ? await api.approveRequest(ticketId, requestId)
-        : await api.rejectRequest(ticketId, requestId);
+      const bundle = await withProgress(approve
+        ? api.approveRequest(ticketId, requestId)
+        : api.rejectRequest(ticketId, requestId));
       toast(
         approve
           ? `Approved — ${bundle.ticket.ticket_no} updated.`
           : 'Declined — the ticket stays as it was.',
       );
-      void reload();
+      await reload();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Action failed.', 'err');
+    } finally {
+      setDecision(null);
     }
   };
 
@@ -69,7 +76,7 @@ export default function RequestsPage() {
           <p>Staff asking for help: rejections, co-workers, extensions, reassignment or cancellation.</p>
         </div>
         <div className="actions">
-          <button className="btn btn--ghost" onClick={() => void reload()} title="Refresh">
+          <button className="btn btn--ghost" disabled={loading || !!decision} aria-busy={loading} onClick={() => void reload(true)} title="Refresh">
             <i className="fa-solid fa-rotate-right" aria-hidden="true" />
             Refresh
           </button>
@@ -80,12 +87,12 @@ export default function RequestsPage() {
 
       <div className="card">
         {loading ? (
-          <div className="spinner">Loading requests…</div>
+          <div className="spinner" role="status">Loading requests…</div>
         ) : rows.length === 0 ? (
           <div className="empty">No pending staff requests — you are all caught up.</div>
         ) : (
           <div className="table-wrap">
-            <table className="tbl">
+            <table className="tbl requests-table">
               <thead>
                 <tr>
                   <th>Type</th>
@@ -107,7 +114,7 @@ export default function RequestsPage() {
                     <td>
                       <button
                         className="linklike mono"
-                        onClick={() => navigate(`/tickets/${ticket_id}`)}
+                        onClick={() => navigate(`/tickets/${ticket_id}`, { state: {from:'/requests'} })}
                         title="Open the ticket"
                       >
                         {ticket_no}
@@ -126,6 +133,8 @@ export default function RequestsPage() {
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <button
                         className="btn btn--sm btn--ok"
+                        disabled={!!decision}
+                        aria-busy={decision?.id === request.id && decision.approve === true}
                         onClick={() => void decide(ticket_id, request.id, true)}
                       >
                         <i className="fa-solid fa-check" aria-hidden="true" />
@@ -133,6 +142,8 @@ export default function RequestsPage() {
                       </button>{' '}
                       <button
                         className="btn btn--sm btn--danger"
+                        disabled={!!decision}
+                        aria-busy={decision?.id === request.id && decision.approve === false}
                         onClick={() => void decide(ticket_id, request.id, false)}
                       >
                         <i className="fa-solid fa-xmark" aria-hidden="true" />

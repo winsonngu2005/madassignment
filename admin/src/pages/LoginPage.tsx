@@ -1,7 +1,6 @@
 import { FormEvent, PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
-import { toast } from '../util';
 
 export default function LoginPage() {
   const { user, busy, login } = useAuth();
@@ -41,6 +40,10 @@ export default function LoginPage() {
 
   useEffect(() => {
     const title = 'MyHanns';
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setTypedTitle(title);
+      return;
+    }
     let index = 0;
     const timer = window.setInterval(() => {
       index += 1;
@@ -62,7 +65,7 @@ export default function LoginPage() {
 
   const eraseOverlay = (event: PointerEvent<HTMLDivElement>) => {
     const hero = heroRef.current;
-    if (!hero) return;
+    if (!hero || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const bounds = hero.getBoundingClientRect();
     if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
     pointerRef.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
@@ -85,7 +88,6 @@ export default function LoginPage() {
     setError('');
     try {
       await login(email.trim(), password);
-      toast('Signed in.');
       navigate('/tickets', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
@@ -103,16 +105,16 @@ export default function LoginPage() {
 
         {/* 30%: the sign-in form */}
         <form className="login-card" onSubmit={onSubmit} onPointerEnter={() => setFormHovered(true)} onPointerLeave={() => setFormHovered(false)}>
-          <div className="login-brand-block"><div className="login-brand"><img src="images/logo.png" alt="" /><span>{typedTitle}<i className="type-caret" /></span></div><p>Web Admin Panel</p></div>
+          <div className="login-brand-block"><div className="login-brand"><img src="/images/myhanns-heart.png" alt="" /><span>{typedTitle}<i className="type-caret" /></span></div><p>Community service management</p></div>
 
-          {error && <div className="err-box">{error}</div>}
+          {error && <div className="err-box" role="alert">{error}</div>}
 
           <label className="login-field"><i className="fa-regular fa-envelope" aria-hidden="true" /><span className="field icon-field">
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email"
+              aria-label="Email" placeholder="Email"
               required
               autoFocus
             />
@@ -123,7 +125,7 @@ export default function LoginPage() {
               type={showPw ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
+              aria-label="Password" placeholder="Password"
               required
             />
             <button
@@ -138,8 +140,8 @@ export default function LoginPage() {
             </button>
           </span></label>
 
-          <button className="btn login-btn" type="submit" disabled={busy}>
-            {busy ? 'Please wait…' : 'Sign In'}
+          <button className="btn login-btn" type="submit" disabled={busy} aria-busy={busy}>
+            {busy ? 'Signing in…' : 'Sign In'}
           </button>
         </form>
       </div>

@@ -1,22 +1,38 @@
-// Tiny DOM-level toast so any module can surface a message without wiring context.
-
-let toastEl: HTMLDivElement | null = null;
-
-function ensureEl(): HTMLDivElement {
-  if (toastEl && document.body.contains(toastEl)) return toastEl;
-  toastEl = document.createElement('div');
-  toastEl.className = 'toast';
-  document.body.appendChild(toastEl);
-  return toastEl;
+// Start work immediately and overlap its duration with the visible indicator.
+// Background reads and live searches don't use this presentation timing.
+export async function withProgress<T>(work: Promise<T>): Promise<T> {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return work;
+  const minimum = new Promise<void>(resolve => window.setTimeout(resolve, 1050));
+  try {
+    return await work;
+  } finally {
+    await minimum;
+  }
 }
 
+let toastTimer: number | undefined;
+let activeToast: HTMLDivElement | undefined;
+
 export function toast(message: string, kind: 'ok' | 'err' = 'ok') {
-  const el = ensureEl();
-  el.textContent = message;
+  window.clearTimeout(toastTimer);
+  activeToast?.remove();
+  const el = document.createElement('div');
+  activeToast = el;
   el.className = `toast toast--${kind} toast--show`;
-  window.setTimeout(() => {
-    el.className = `toast toast--${kind}`;
-  }, 2600);
+  el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  const icon = document.createElement('i');
+  icon.className = `fa-solid fa-circle-${kind === 'ok' ? 'check' : 'exclamation'}`;
+  icon.setAttribute('aria-hidden', 'true');
+  // An open native dialog sits above the rest of the document.
+  const dialog = kind === 'err' && document.querySelector('dialog[open]');
+  (dialog || document.body).appendChild(el);
+  el.append(icon, document.createTextNode(message));
+  const duration = kind === 'err' ? 4600 : 3400;
+  el.style.setProperty('--notice-duration', duration + 'ms');
+  toastTimer = window.setTimeout(() => {
+    el.classList.remove('toast--show');
+    toastTimer = window.setTimeout(() => el.remove(), 220);
+  }, duration);
 }
 
 export function fmtDateTime(v?: string | null): string {

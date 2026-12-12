@@ -3,7 +3,8 @@ import type { EChartsOption } from 'echarts';
 import { USE_MOCK } from '../api';
 import { useWorkspace } from '../api/workspace';
 import Chart from '../components/Chart';
-import type { Stats } from '../models';
+import { reportTrend, TREND_DAYS } from '../api/stats';
+import type { Stats, StatsTrendPoint } from '../models';
 import { useAuth } from '../auth';
 import { useNavigate } from 'react-router-dom';
 
@@ -12,12 +13,16 @@ const CAT_COLORS: Record<string, string> = {
   garbage: '#10b981',
   facility: '#3b82f6',
   noise: '#ef4444',
+  leak_plumbing_electrical: '#805ad5',
+  cleaning: '#0891b2',
+  masonry: '#c05691',
+  others: '#738299',
 };
 const colorOf = (code: string) => CAT_COLORS[code] ?? '#6366f1';
 
 export default function StatisticsPage() {
-  const { api, sandbox } = useWorkspace();
-  const filterStorage = sandbox ? sessionStorage : localStorage;
+  const { api, sandbox, unassigned, pendingRequests } = useWorkspace();
+
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
   const [stats, setStats] = useState<Stats | null>(null);
@@ -34,42 +39,70 @@ export default function StatisticsPage() {
     window.print();
   };
 
-  const trendOption = useMemo<EChartsOption>(() => {
-    if (!stats) return {};
-    return {
-      grid: { left: 40, right: 16, top: 20, bottom: 30 },
-      xAxis: {
-        type: 'category',
-        data: stats.trend.map((p) => p.date.slice(5)),
-        axisLabel: { rotate: 40 },
-      },
-      yAxis: { type: 'value', minInterval: 1 },
-      tooltip: { trigger: 'axis' },
-      series: [
-        {
-          type: 'line',
-          smooth: true,
-          symbolSize: 7,
-          data: stats.trend.map((p) => p.count),
-          areaStyle: { opacity: 0.15 },
-          itemStyle: { color: '#2563eb' },
-        },
-      ],
-    };
-  }, [stats]);
+  const [days, setDays] = useState<number>(14);
+  const [history, setHistory] = useState<StatsTrendPoint[] | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const needsHistory = !!stats && stats.trend.length < days;
+  useEffect(() => {
+    if (!needsHistory || !stats || history) return;
+    // Older servers return only 14 days. Never pad unavailable dates with zeroes.
+    let active = true;
+    setHistoryError('');
+    api.listTickets({}).then(tickets => {
+      if (!active) return;
+      if (tickets.length !== stats.summary.total) {
+        setHistoryError('The full ticket history is unavailable. Try a shorter range.');
+        return;
+      }
+      setHistory(reportTrend(tickets));
+    }).catch(() => {
+      if (active) setHistoryError('Could not load the full ticket history. Try a shorter range.');
+    });
+    return () => { active = false; };
+  }, [api, stats, history, needsHistory]);
 
+  const trend = useMemo(() => {
+    const points = needsHistory ? history : stats?.trend;
+    return points?.slice(-days) ?? [];
+  }, [days, stats, history, needsHistory]);
+  const totalReports = trend.reduce((total, point) => total + point.count, 0);
+  const trendOption = useMemo<EChartsOption>(() => ({
+    grid: { left: 12, right: 22, top: 22, bottom: 12, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: trend.map(p => p.date),
+      axisLabel: {
+        formatter: (date: string) => date.slice(5).replace('-', '/'),
+        hideOverlap: true,
+        margin: 12,
+      },
+    },
+    yAxis: { type: 'value', minInterval: 1 },
+    tooltip: { trigger: 'axis', confine: true },
+    series: [{
+      name: 'Reports', type: 'line', smooth: false,
+      showSymbol: days <= 30,
+      symbolSize: 7,
+      data: trend.map(p => p.count),
+      areaStyle: { opacity: 0.12 },
+      itemStyle: { color: '#2563eb' },
+    }],
+  }), [days, trend]);
+
+  const [hidden, setHidden] = useState<string[]>([]);
   const pieOption = useMemo<EChartsOption>(() => {
     if (!stats) return {};
     return {
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0 },
+      tooltip: { trigger: 'item', confine: true, formatter: '{b} · {c} ({d}%)' },
       series: [
         {
           type: 'pie',
-          radius: ['38%', '68%'],
+          radius: ['58%', '91%'],
+          stillShowZeroSum: false,
           itemStyle: { borderRadius: 6 },
-          label: { formatter: '{b}: {c}' },
-          data: stats.categories.map((c) => ({
+          label: { show: false },
+          labelLine: { show: false },
+          data: stats.categories.filter(c => c.count > 0 && !hidden.includes(c.code)).map((c) => ({
             name: c.name,
             value: c.count,
             itemStyle: { color: colorOf(c.code) },
@@ -77,27 +110,35 @@ export default function StatisticsPage() {
         },
       ],
     };
-  }, [stats]);
+  }, [stats, hidden]);
 
   const avgOption = useMemo<EChartsOption>(() => {
     if (!stats) return {};
     return {
-      grid: { left: 48, right: 20, top: 20, bottom: 34 },
-      xAxis: { type: 'category', data: stats.avg_hours.map((c) => c.name), axisLabel: { rotate: 18 } },
-      yAxis: { type: 'value', name: 'hours' },
-      tooltip: { trigger: 'axis' },
+      // Reserve the wrapped label width and margin even when ECharts measures a shorter line.
+      grid: { left: 130, right: 52, top: 6, bottom: 30 },
+      xAxis: { type: 'value', splitNumber: 3, axisLabel: { formatter: '{value} h', hideOverlap: true } },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: stats.avg_hours.map(c => c.name),
+        axisLabel: { interval: 0, width: 112, overflow: 'break', lineHeight: 15, margin: 10 },
+        axisTick: { show: false },
+        axisLine: { show: false },
+      },
+      tooltip: { trigger: 'axis', confine: true },
       series: [
         {
           type: 'bar',
-          barWidth: '52%',
+          barMaxWidth: 20,
           data: stats.avg_hours.map((c) => ({
             value: c.avg_hours ?? 0,
             itemStyle: { color: colorOf(c.code) },
           })),
           label: {
             show: true,
-            position: 'top',
-            formatter: (p) => (p.value ? `${p.value} h` : '—'),
+            position: 'right',
+            formatter: p => stats.avg_hours[p.dataIndex].avg_hours == null ? '—' : `${p.value} h`,
           },
         },
       ],
@@ -105,9 +146,10 @@ export default function StatisticsPage() {
   }, [stats]);
 
   if (error) return <div className="err-box">{error}</div>;
-  if (!stats) return <div className="spinner">Loading statistics…</div>;
+  if (!stats) return <div className="spinner" role="status">Loading statistics…</div>;
 
   const s = stats.summary;
+  const visibleCount = stats.categories.reduce((sum, c) => hidden.includes(c.code) ? sum : sum + c.count, 0);
 
   return (
     <>
@@ -117,7 +159,7 @@ export default function StatisticsPage() {
             {isAdmin ? 'Admin Dashboard' : 'Statistics'}
             <span className="mock-flag">{sandbox || USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
           </h1>
-          <p>{isAdmin ? 'Monitor ticket workload and service performance.' : 'Derived live from tickets and status logs — figures update after every triage action.'}</p>
+          <p>{isAdmin ? 'Overdue counts include in-progress tickets past their deadline.' : 'Derived live from tickets and status logs — figures update after every triage action.'}</p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" onClick={printReport} title="Print the statistics report">
@@ -127,18 +169,23 @@ export default function StatisticsPage() {
         </div>
       </div>
 
+      {isAdmin && <div className="work-links">
+        <button className="btn btn--ghost" onClick={() => navigate('/tickets?scope=unassigned')}><i className="fa-solid fa-user-plus" /> Unassigned ({unassigned})</button>
+        <button className="btn btn--ghost" onClick={() => navigate('/requests')}><i className="fa-regular fa-bell" /> Pending requests ({pendingRequests})</button>
+        <button className="btn btn--ghost" onClick={() => navigate('/tickets?tab=closed')}>Rejected &amp; cancelled ({s.rejected + s.cancelled})</button>
+      </div>}
       <div className="kpi-grid">
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'all'), navigate('/tickets'))}>
+        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets')}>
           <div className="n">{s.total}</div>
           <div className="l"><i className="fa-solid fa-inbox" aria-hidden="true" /> Total tickets</div>
           {isAdmin && <b className="dashboard-prompt">View Total tickets →</b>}
         </button>
-        <button className={`kpi kpi--warn${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'pending'), navigate('/tickets'))}>
+        <button className={`kpi kpi--warn${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?status=pending')}>
           <div className="n">{s.pending}</div>
           <div className="l"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Pending</div>
           {isAdmin && <b className="dashboard-prompt">View Pending tickets →</b>}
         </button>
-        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'in_progress'), navigate('/tickets'))}>
+        <button className={`kpi${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?status=in_progress')}>
           <div className="n">{s.in_progress}</div>
           <div className="l"><i className="fa-solid fa-gears" aria-hidden="true" /> In progress</div>
           {isAdmin && <b className="dashboard-prompt">View In Progress tickets →</b>}
@@ -148,10 +195,13 @@ export default function StatisticsPage() {
           <div className="l"><i className="fa-solid fa-circle-check" aria-hidden="true" /> Completed</div>
           {isAdmin && <b className="dashboard-prompt">View Completed tickets →</b>}
         </button>
-        <button className={`kpi kpi--danger${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'overdue'), navigate('/tickets'))}>
+        <button className={`kpi kpi--danger${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?due=overdue')}>
           <div className="n">{s.overdue}</div>
           <div className="l"><i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Overdue</div>
           {isAdmin && <b className="dashboard-prompt">View Overdue tickets →</b>}
+        </button>
+        <button className="kpi" disabled={!isAdmin} onClick={() => navigate('/tickets?status=accepted')}>
+          <div className="n">{s.accepted}</div><div className="l"><i className="fa-solid fa-user-check" /> Accepted</div>
         </button>
         <div className="kpi">
           <div className="n">{s.avg_hours_all ?? '—'}</div>
@@ -164,18 +214,54 @@ export default function StatisticsPage() {
       </div>
 
       <div className="card chart-card">
-        <h2>Tickets reported — last 14 days</h2>
-        <Chart option={trendOption} height={420} />
+        <div className="trend-header">
+          <div>
+            <h2>Tickets reported</h2>
+            <div className="trend-summary" aria-live="polite">
+              {trend.length > 0 && <>{totalReports} {totalReports === 1 ? 'report' : 'reports'} · {trend[0].date} – {trend[trend.length - 1].date}</>}
+            </div>
+          </div>
+          <div className="trend-ranges" role="group" aria-label="Report date range">
+            {TREND_DAYS.map(range => (
+              <button key={range} type="button" aria-pressed={days === range}
+                onClick={() => setDays(range)}>{range} days</button>
+            ))}
+          </div>
+        </div>
+        {needsHistory && !history ? (
+          historyError ? <div className="err-box" role="alert">{historyError}</div>
+            : <div className="spinner" role="status">Loading report history…</div>
+        ) : totalReports === 0 ? (
+          <div className="trend-empty">
+            <i className="fa-regular fa-calendar" aria-hidden="true" />
+            <strong>No tickets reported in the last {days} days</strong>
+            <span>Only newly submitted tickets count here. Updates to older tickets are excluded.</span>
+            {days < 90 && <button type="button" className="btn btn--ghost" onClick={() => setDays(90)}>Show last 90 days</button>}
+          </div>
+        ) : <Chart option={trendOption} height={290} />}
       </div>
 
-      <div className="grid-2" style={{ marginTop: 16 }}>
+      <div className="category-charts">
         <div className="card chart-card" style={{ marginTop: 0 }}>
           <h2>Share by category</h2>
-          <Chart option={pieOption} height={420} />
+          <div className="category-ring">
+            <Chart option={pieOption} height={192} />
+            <div className="category-total"><strong>{visibleCount}</strong>{visibleCount === 1 ? 'ticket' : 'tickets'}</div>
+          </div>
+          <div className="category-legend" role="group" aria-label="Visible ticket categories">
+            {stats.categories.map(c => (
+              <button type="button" key={c.code} aria-pressed={!hidden.includes(c.code)}
+                onClick={() => setHidden(prev => prev.includes(c.code) ? prev.filter(code => code !== c.code) : [...prev, c.code])}>
+                <span style={{ backgroundColor: colorOf(c.code) }} />
+                <span>{c.name}</span>
+                <strong>{c.count}</strong>
+              </button>
+            ))}
+          </div>
         </div>
         <div className="card chart-card" style={{ marginTop: 0 }}>
           <h2>Average handling time by category (accepted → completed)</h2>
-          <Chart option={avgOption} height={420} />
+          <Chart option={avgOption} height={Math.max(350, stats.avg_hours.length * 45 + 30)} />
         </div>
       </div>
     </>

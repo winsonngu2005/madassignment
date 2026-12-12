@@ -22,18 +22,30 @@ function isoDate(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export const TREND_DAYS = [7, 14, 30, 90] as const;
+
+// Keep calendar dates in local time, including across month and year boundaries.
+export function reportTrend(tickets: Pick<Ticket, 'created_at'>[], today = new Date()): StatsTrendPoint[] {
+  const counts = new Map<string, number>();
+  for (const ticket of tickets) {
+    const date = ticket.created_at.slice(0, 10);
+    counts.set(date, (counts.get(date) ?? 0) + 1);
+  }
+  const days = Math.max(...TREND_DAYS);
+  return Array.from({length: days}, (_, index) => {
+    const day = new Date(today);
+    day.setDate(today.getDate() - days + 1 + index);
+    const date = isoDate(day);
+    return {date, count: counts.get(date) ?? 0};
+  });
+}
+
 export function computeStatsFor(
   tickets: Ticket[],
   categories: Category[],
   ratings: Rating[],
 ): Stats {
-  const trend: StatsTrendPoint[] = [];
-  for (let i = 13; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const key = isoDate(d);
-    trend.push({ date: key, count: tickets.filter((t) => t.created_at.slice(0, 10) === key).length });
-  }
+  const trend = reportTrend(tickets);
 
   const categoriesSlices: StatsCategorySlice[] = categories.map((c) => ({
     code: c.code,

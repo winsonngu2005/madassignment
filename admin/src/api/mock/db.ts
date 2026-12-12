@@ -22,6 +22,20 @@ export interface Db {
   ratings: Rating[];
   seq: { ticket: number; log: number; rating: number; request: number };
   sandboxRequestsSeeded?: true;
+  sandboxHistorySeeded?: true;
+  sandboxResidentsSeeded?: true;
+}
+
+export function seedSandboxResidents(db: Db): boolean {
+  if (db.sandboxResidentsSeeded) return false;
+  let id = Math.max(...db.users.map(user => user.id));
+  for (const name of ['Aina Rahman', 'Ravi Kumar', 'Sofia Lim', 'Jason Wong']) {
+    const email = name.toLowerCase().replace(' ', '.') + '@example.com';
+    if (db.users.some(user => user.email.toLowerCase() === email)) continue;
+    db.users.push({ id: ++id, name, email, role: 'resident', archived: name === 'Jason Wong', professions: [], zones: [] });
+  }
+  db.sandboxResidentsSeeded = true;
+  return true;
 }
 
 const now = () => new Date();
@@ -40,12 +54,12 @@ function daysAgo(n: number, h = 9, m = 5): string {
 }
 
 /** SVG placeholder "photo" — works fully offline. */
-function photo(label: string, hue: number): string {
+function photo(label: string, hue: number, caption = "site photo"): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">
 <rect width="640" height="480" fill="hsl(${hue}, 40%, 72%)"/>
 <rect x="24" y="24" width="592" height="432" fill="none" stroke="hsl(${hue}, 40%, 30%)" stroke-width="6"/>
 <text x="320" y="235" font-family="Arial, sans-serif" font-size="38" fill="#1f2937" text-anchor="middle" font-weight="bold">${label}</text>
-<text x="320" y="280" font-family="Arial, sans-serif" font-size="20" fill="#374151" text-anchor="middle">site photo</text>
+<text x="320" y="280" font-family="Arial, sans-serif" font-size="20" fill="#374151" text-anchor="middle">${caption}</text>
 </svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
@@ -138,7 +152,7 @@ interface SeedTicket {
   sandboxRequest?: Pick<TicketRequest, 'type' | 'reason' | 'to_staff_id'>;
 }
 
-const seedTickets: SeedTicket[] = [
+const seedTickets = (): SeedTicket[] => [
   {
     residentId: 2, catId: 1, zone: 'A',
     title: 'Corridor light out for three nights',
@@ -347,18 +361,24 @@ function ticketNoFor(created: string, seq: number): string {
 
 export function buildSeed(): Db {
   const db: Db = {
-    users,
-    categories,
+    users: structuredClone(users),
+    categories: structuredClone(categories),
     tickets: [],
     logs: [],
     ratings: [],
     seq: { ticket: 0, log: 0, rating: 0, request: 0 },
   };
 
-  const userName = (id: number) => users.find((u) => u.id === id)?.name ?? `User#${id}`;
-  const cat = (id: number) => categories.find((c) => c.id === id)!;
+  appendTickets(db, seedTickets());
+  db.users.forEach((u) => { u.duty_status ??= 'on_duty'; });
+  return db;
+}
 
-  seedTickets.forEach((s, i) => {
+function appendTickets(db: Db, samples: SeedTicket[]) {
+  const userName = (id: number) => db.users.find((u) => u.id === id)?.name ?? `User#${id}`;
+  const cat = (id: number) => db.categories.find((c) => c.id === id)!;
+
+  samples.forEach(s => {
     db.seq.ticket += 1;
     const id = db.seq.ticket;
     const created = s.created;
@@ -366,7 +386,7 @@ export function buildSeed(): Db {
 
     db.tickets.push({
       id,
-      ticket_no: ticketNoFor(created, i + 1),
+      ticket_no: ticketNoFor(created, id),
       resident_id: s.residentId,
       resident_name: userName(s.residentId),
       category_id: c.id,
@@ -448,15 +468,47 @@ export function buildSeed(): Db {
     }
   });
 
-  db.users.forEach((u) => { u.duty_status ??= 'on_duty'; });
-  return db;
+}
+
+// Append once per sandbox. Reports, histories and metrics share the same records.
+export function seedSandboxHistory(db: Db): boolean {
+  if (db.sandboxHistorySeeded) return false;
+  const repairs: [number, string, string, number][] = [
+    [1, 'Replace a flickering stairwell light', 'Stairwell', 10],
+    [6, 'Clean muddy footprints near the lift', 'Lift lobby', 14],
+    [5, 'Repair a dripping tap', 'Washroom', 11],
+    [3, 'Adjust a loose door closer', 'Fire exit', 10],
+    [7, 'Patch cracked wall plaster', 'Corridor', 14],
+    [1, 'Replace a burnt-out ceiling lamp', 'Lift lobby', 10],
+    [5, 'Seal a leaking water valve', 'Service duct', 11],
+    [6, 'Remove a spill near the stairs', 'Stairwell', 14],
+  ];
+  const offsets = [1, 3, 4, 4, 4, 5, 6, 6, 7, 7, 7, 8, 9, 9, 10, 10, 10, 10, 11, 12, 12, 13,
+    15, 16, 16, 18, 20, 21, 21, 24, 25, 28, 29, 32, 35, 39, 39, 43, 47, 52, 56, 61, 63, 69, 72, 78, 80, 84, 88];
+  const history = offsets.map((days, i): SeedTicket => {
+    const [catId, title, place, worker] = repairs[i % repairs.length];
+    const staff = db.users.find(u => u.id === worker && u.role === 'staff');
+    const hour = 7 + i % 5;
+    return {
+      title, catId, zone: 'A', loc: `Block A, Level ${1 + i % 12}, ${place}`,
+      residentId: 2 + i % 3, priority: i % 4 ? 'normal' : 'low',
+      status: 'completed', assignee: staff?.id,
+      created: daysAgo(days, hour, 10), acceptedAt: daysAgo(days, hour, 40),
+      dueAt: daysAgo(days - 1, hour, 40), completedAt: daysAgo(days, hour + 2 + i % 7, 10),
+      actorAccepted: staff?.name ?? 'Maintenance team', actorAssigned: 'Dispatch',
+      actorCompleted: staff?.name ?? 'Maintenance team',
+    };
+  });
+  appendTickets(db, history);
+  db.sandboxHistorySeeded = true;
+  return true;
 }
 
 export function seedSandboxRequests(db: Db): boolean {
   if (db.sandboxRequestsSeeded) return false;
 
   const createdAt = now();
-  seedTickets.forEach((sample, index) => {
+  seedTickets().forEach((sample, index) => {
     const request = sample.sandboxRequest;
     if (!request) return;
     const ticket = db.tickets.find((t) => t.id === index + 1 && t.title === sample.title);
@@ -468,6 +520,8 @@ export function seedSandboxRequests(db: Db): boolean {
     const coWorker = db.users.find((user) => user.id === request.to_staff_id && user.role === 'staff');
     if (request.type === 'co_worker' && (!coWorker || ticket.co_assignee_id)) return;
 
+    // Keep the extension scenario overdue even for an early morning rehearsal.
+    if (request.type === 'more_time') ticket.due_at = iso(new Date(createdAt.getTime() - 3_600_000));
     const dueAt = Date.parse(ticket.due_at?.replace(' ', 'T') ?? '');
     const extension = new Date(Math.max(createdAt.getTime(), dueAt || 0) + 24 * 60 * 60 * 1000);
     ticket.requests = [{
@@ -487,3 +541,9 @@ export function seedSandboxRequests(db: Db): boolean {
 }
 
 export { iso };
+
+export function sampleCompletionFile() {
+  const data = photo('Demo only', 212, 'Simulated repair evidence');
+  const svg = decodeURIComponent(data.slice(data.indexOf(',') + 1));
+  return new File([svg], 'demo-repair.svg', {type: 'image/svg+xml'});
+}

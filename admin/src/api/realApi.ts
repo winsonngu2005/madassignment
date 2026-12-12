@@ -114,11 +114,11 @@ export const realApi = {
         search: filter.search,
       })}`,
     );
-    if (filter.status !== 'completed') return tickets;
+    if (!filter.includeRatings && filter.status !== 'completed') return tickets;
 
     // The existing list endpoint may omit ratings. Fetch only the missing
     // ratings from ticket details, with a bounded number of requests in flight.
-    const pendingRatings = tickets.filter((ticket) => ticket.rating === undefined);
+    const pendingRatings = tickets.filter((ticket) => ticket.status === 'completed' && ticket.rating === undefined);
     const ratings = new Map<number, Ticket['rating']>();
     const batchSize = 8;
     for (let start = 0; start < pendingRatings.length; start += batchSize) {

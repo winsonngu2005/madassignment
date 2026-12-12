@@ -5,6 +5,8 @@ import App from './App';
 import { AuthProvider } from './auth';
 import '@fortawesome/fontawesome-free/css/all.min.css';
 import './styles.css';
+import './workspace.css';
+import './motion.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

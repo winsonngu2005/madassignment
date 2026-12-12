@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../api/workspace';
 import { PROFESSIONS, professionLabel } from '../api/professions';
+import Modal from '../components/Modal';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
 import type { User, Zone } from '../models';
-import { toast } from '../util';
+import { toast, withProgress } from '../util';
 
 type ZoneTab = '' | 'A' | 'B';
 
@@ -17,12 +18,14 @@ export default function StaffZonesPage() {
   const [dutyFilter, setDutyFilter] = useState<'' | 'on_duty' | 'off_duty'>('');
 
   // admin "Add" form
+  const [addOpen, setAddOpen] = useState(false);
   const [addName, setAddName] = useState('');
   const [addEmail, setAddEmail] = useState('');
   const [addPhone, setAddPhone] = useState('');
   const [addZones, setAddZones] = useState<Zone[]>([]);
   const [addProfessions, setAddProfessions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [savingStaff, setSavingStaff] = useState<number | null>(null);
   const [editingStaff, setEditingStaff] = useState<{ id: number; name: string; email: string; phone: string; zones: Zone[]; professions: string[] } | null>(null);
 
   // staff self-edit (professions / zones of their own profile)
@@ -31,6 +34,7 @@ export default function StaffZonesPage() {
   const [selfBusy, setSelfBusy] = useState(false);
   const [selfLoaded, setSelfLoaded] = useState(false);
 
+  const [loading, setLoading] = useState(true);
   const refresh = useCallback(() => {
     api
       .listStaff()
@@ -43,7 +47,8 @@ export default function StaffZonesPage() {
           setSelfLoaded(true);
         }
       })
-      .catch(() => undefined);
+      .catch(() => toast('Could not load staff coverage.', 'err'))
+      .finally(() => setLoading(false));
   }, [api, user?.id]);
 
   useEffect(() => {
@@ -63,7 +68,17 @@ export default function StaffZonesPage() {
     setMyProfessions((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
   };
 
+  const closeAdd = () => {
+    setAddOpen(false);
+    setAddName('');
+    setAddEmail('');
+    setAddPhone('');
+    setAddZones([]);
+    setAddProfessions([]);
+  };
+
   const add = async () => {
+    if (busy) return;
     if (!addName.trim() || !addEmail.trim() || !addPhone.trim()) {
       toast('Complete every required field, including phone number.', 'err');
       return;
@@ -86,19 +101,15 @@ export default function StaffZonesPage() {
     }
     setBusy(true);
     try {
-      await api.addStaff({
+      await withProgress(api.addStaff({
         name: addName.trim(),
         email: addEmail.trim(),
         phone: addPhone.trim(),
         password: 'password123',
         professions: addProfessions,
         zones: addZones,
-      });
-      setAddName('');
-      setAddEmail('');
-      setAddPhone('');
-      setAddZones([]);
-      setAddProfessions([]);
+      }));
+      closeAdd();
       refresh();
       toast('Staff added — they cover the selected zone(s) and profession(s).');
     } catch (err) {
@@ -116,7 +127,7 @@ export default function StaffZonesPage() {
     }
     setSelfBusy(true);
     try {
-      await api.updateStaff(user.id, { professions: myProfessions, zones: myZones });
+      await withProgress(api.updateStaff(user.id, { professions: myProfessions, zones: myZones }));
       refresh();
       toast('Saved — auto-assignment for your zone + profession re-matches immediately.');
     } catch (err) {
@@ -133,20 +144,24 @@ export default function StaffZonesPage() {
     if (!/^\+?[\d\s()-]{7,20}$/.test(editingStaff.phone.trim()) || editingStaff.phone.replace(/\D/g, '').length < 7) { toast('Enter a valid phone number.', 'err'); return; }
     try {
       if (!editingStaff.zones.length || !editingStaff.professions.length) { toast('Select at least one zone and profession.', 'err'); return; }
-      await api.updateStaff(editingStaff.id, { name: editingStaff.name.trim(), email: editingStaff.email.trim(), phone: editingStaff.phone.trim(), zones: editingStaff.zones, professions: editingStaff.professions });
+      setSavingStaff(editingStaff.id);
+      await withProgress(api.updateStaff(editingStaff.id, { name: editingStaff.name.trim(), email: editingStaff.email.trim(), phone: editingStaff.phone.trim(), zones: editingStaff.zones, professions: editingStaff.professions }));
       setEditingStaff(null);
       refresh();
       toast('Staff details updated.');
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not update staff.', 'err'); }
+    finally { setSavingStaff(null); }
   };
 
   const removeStaff = async (staffId: number) => {
     if (!window.confirm('Delete this staff account? Active tickets will return to the unassigned pool.')) return;
     try {
-      await api.deleteStaff(staffId);
+      setSavingStaff(staffId);
+      await withProgress(api.deleteStaff(staffId));
       refresh();
       toast('Staff account deleted.');
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not delete staff.', 'err'); }
+    finally { setSavingStaff(null); }
   };
 
   const visible = useMemo(() => {
@@ -165,19 +180,15 @@ export default function StaffZonesPage() {
           <h1>{isAdmin ? 'Staff Zones' : 'My Zones'}</h1>
           <p>
             {isAdmin
-              ? 'Each staff member covers one or two zones plus a set of professions; tickets auto-assign by zone + category.'
-              : 'Tell the system which zone(s) and profession(s) you cover — new tickets in your zone auto-assign to you.'}
+              ? 'Manage staff availability, zones and professions.'
+              : 'Choose your zones and professions to receive matching ticket offers.'}
           </p>
         </div>
-      </div>
-
-      <div className="info-banner">
-        <b>How auto-assignment works:</b> a resident picks a zone (A / B) and a category. The system
-        matches staff who cover <b>that zone</b> and a <b>profession handling that category</b>{' '}
-        (Lighting → Electrician; Garbage → Sanitation / Cleaner; Public Facility → Maintenance /
-        Plumber / Gardener / Lift / Pest; Noise → Noise Control / Security). One staff can hold both
-        zones and several professions. If nobody matches, the ticket stays unassigned and shows in the
-        sidebar <b>Unassigned</b> badge until the admin assigns it manually.
+        {isAdmin && (
+          <button className="btn btn--primary" aria-haspopup="dialog" onClick={() => setAddOpen(true)}>
+            <i className="fa-solid fa-plus" aria-hidden="true" /> Add staff
+          </button>
+        )}
       </div>
 
       {/* staff self-service: claim the zones/professions they cover */}
@@ -214,80 +225,84 @@ export default function StaffZonesPage() {
               ))}
             </div>
           </div>
-          <button className="btn btn--primary" disabled={selfBusy} onClick={() => void saveSelf()}>
+          <button className="btn btn--primary" disabled={selfBusy} aria-busy={selfBusy} onClick={() => void saveSelf()}>
             <i className="fa-solid fa-floppy-disk" aria-hidden="true" />
             Save my coverage
           </button>
         </div>
       )}
 
-      {/* admin: add a new staff (zone + professions) */}
-      {isAdmin && (
-        <div className="card">
-          <h2>Add staff</h2>
-          <div className="field">
-            <span className="lbl">Name <b className="required-star">*</b></span>
-            <input
-              type="text"
-              value={addName}
-              onChange={(e) => setAddName(e.target.value)}
-              placeholder="e.g. Technician Goh"
-              required
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Email <b className="required-star">*</b></span>
-            <input
-              type="email"
-              value={addEmail}
-              onChange={(e) => setAddEmail(e.target.value)}
-              placeholder="e.g. goh@example.com"
-              required
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Phone <b className="required-star">*</b></span>
-            <input type="tel" value={addPhone} onChange={(e) => setAddPhone(e.target.value)} placeholder="e.g. +6012-3456789" required />
-          </div>
-          <div className="field">
-            <span className="lbl">Zones <b className="required-star">*</b></span>
-            <div className="chip-row">
-              {(['A', 'B'] as Zone[]).map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  className={`chip${addZones.includes(z) ? ' is-on' : ''}`}
-                  onClick={() => toggleAddZone(z)}
-                >
-                  Zone {z}
-                </button>
-              ))}
+      {isAdmin && addOpen && (
+        <Modal title="Add staff" busy={busy} onClose={closeAdd}>
+          <form className="add-staff" onSubmit={event => { event.preventDefault(); void add(); }}>
+            <fieldset disabled={busy}>
+              <div className="field">
+                <label className="lbl" htmlFor="add-name">Name <b className="required-star">*</b></label>
+                <input
+                  id="add-name" type="text"
+                  value={addName}
+                  onChange={(e) => setAddName(e.target.value)}
+                  placeholder="e.g. Technician Goh"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="lbl" htmlFor="add-email">Email <b className="required-star">*</b></label>
+                <input
+                  id="add-email" type="email"
+                  value={addEmail}
+                  onChange={(e) => setAddEmail(e.target.value)}
+                  placeholder="e.g. goh@example.com"
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="lbl" htmlFor="add-phone">Phone <b className="required-star">*</b></label>
+                <input id="add-phone" type="tel" value={addPhone} onChange={(e) => setAddPhone(e.target.value)} placeholder="e.g. +6012-3456789" required />
+              </div>
+              <div className="field">
+                <span className="lbl">Zones <b className="required-star">*</b></span>
+                <div className="chip-row">
+                  {(['A', 'B'] as Zone[]).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      className={`chip${addZones.includes(z) ? ' is-on' : ''}`}
+                      aria-pressed={addZones.includes(z)}
+                      onClick={() => toggleAddZone(z)}
+                    >
+                      Zone {z}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field">
+                <span className="lbl">Professions <b className="required-star">*</b></span>
+                <div className="chip-row">
+                  {PROFESSIONS.map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      className={`chip${addProfessions.includes(p.code) ? ' is-on' : ''}`}
+                      aria-pressed={addProfessions.includes(p.code)}
+                      onClick={() => toggleAddProf(p.code)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </fieldset>
+            <div className="modal-actions">
+              <button type="button" className="btn btn--ghost" disabled={busy} onClick={closeAdd}>Cancel</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>Add staff</button>
             </div>
-          </div>
-          <div className="field">
-            <span className="lbl">Professions <b className="required-star">*</b></span>
-            <div className="chip-row">
-              {PROFESSIONS.map((p) => (
-                <button
-                  key={p.code}
-                  type="button"
-                  className={`chip${addProfessions.includes(p.code) ? ' is-on' : ''}`}
-                  onClick={() => toggleAddProf(p.code)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <button className="btn btn--primary" disabled={busy} onClick={() => void add()}>
-            <i className="fa-solid fa-plus" aria-hidden="true" />
-            Add
-          </button>
-        </div>
+          </form>
+        </Modal>
       )}
 
       <div className="card">
-        <h2>Zones ({visible.length})</h2>
+        <h2>Staff coverage ({visible.length})</h2>
 
         {/* sub navbar: Zone A / Zone B + profession filter */}
         <div className="filterbar" style={{ marginBottom: 12 }}>
@@ -326,11 +341,11 @@ export default function StaffZonesPage() {
           <Dropdown value={dutyFilter} onChange={(value) => setDutyFilter(value as '' | 'on_duty' | 'off_duty')} ariaLabel="Filter by duty status" options={[{ value: '', label: 'All duty statuses' }, { value: 'on_duty', label: 'On Duty' }, { value: 'off_duty', label: 'Off Duty' }]} />
         </div>
 
-        {visible.length === 0 ? (
+        {loading ? <div className="spinner" role="status">Loading staff…</div> : visible.length === 0 ? (
           <div className="empty">No staff match this filter.</div>
         ) : (
           <div className="table-wrap">
-            <table className="tbl">
+            <table className="tbl staff-table">
               <thead>
                 <tr>
                   <th>Staff</th>
@@ -345,9 +360,9 @@ export default function StaffZonesPage() {
               <tbody>
                 {visible.map((s) => (
                   <tr key={s.id} style={{ cursor: 'default' }}>
-                    <td className="strong">{editingStaff?.id === s.id ? <input type="text" aria-label="Staff name" value={editingStaff.name} onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })} /> : s.name}</td>
-                    <td>
-                      {editingStaff?.id === s.id ? <div className="chip-row">{(['A', 'B'] as Zone[]).map((z) => <button key={z} type="button" className={`chip${editingStaff.zones.includes(z) ? ' is-on' : ''}`} onClick={() => setEditingStaff({ ...editingStaff, zones: editingStaff.zones.includes(z) ? editingStaff.zones.filter((zone) => zone !== z) : [...editingStaff.zones, z] })}>Zone {z}</button>)}</div> : s.zones.length ? (
+                    <td data-label="Staff" className="strong">{editingStaff?.id === s.id ? <input type="text" aria-label="Staff name" value={editingStaff.name} onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })} /> : s.name}</td>
+                    <td data-label="Zones">
+                      {editingStaff?.id === s.id ? <div className="chip-row">{(['A', 'B'] as Zone[]).map((z) => <button key={z} type="button" className={`chip${editingStaff.zones.includes(z) ? ' is-on' : ''}`} disabled={savingStaff !== null} onClick={() => setEditingStaff({ ...editingStaff, zones: editingStaff.zones.includes(z) ? editingStaff.zones.filter((zone) => zone !== z) : [...editingStaff.zones, z] })}>Zone {z}</button>)}</div> : s.zones.length ? (
                         s.zones.map((z) => (
                           <span key={z} className="zone-tag">
                             Zone {z}
@@ -357,13 +372,13 @@ export default function StaffZonesPage() {
                         '—'
                       )}
                     </td>
-                    <td>{editingStaff?.id === s.id ? <div className="chip-row">{PROFESSIONS.map((p) => <button key={p.code} type="button" className={`chip${editingStaff.professions.includes(p.code) ? ' is-on' : ''}`} onClick={() => setEditingStaff({ ...editingStaff, professions: editingStaff.professions.includes(p.code) ? editingStaff.professions.filter((code) => code !== p.code) : [...editingStaff.professions, p.code] })}>{p.label}</button>)}</div> : s.professions.length ? s.professions.map(professionLabel).join(', ') : '—'}</td>
-                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                    <td data-label="Professions">{editingStaff?.id === s.id ? <div className="chip-row">{PROFESSIONS.map((p) => <button key={p.code} type="button" className={`chip${editingStaff.professions.includes(p.code) ? ' is-on' : ''}`} disabled={savingStaff !== null} onClick={() => setEditingStaff({ ...editingStaff, professions: editingStaff.professions.includes(p.code) ? editingStaff.professions.filter((code) => code !== p.code) : [...editingStaff.professions, p.code] })}>{p.label}</button>)}</div> : s.professions.length ? s.professions.map(professionLabel).join(', ') : '—'}</td>
+                    <td data-label="Contact" className="mono">
                       {editingStaff?.id === s.id ? <input aria-label="Staff email" type="email" value={editingStaff.email} onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })} /> : s.email}
                     </td>
-                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td>
-                    <td><span className={`duty-status${s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
-                    {isAdmin && <td style={{ whiteSpace: 'nowrap' }}>{editingStaff?.id === s.id ? <><button className="btn btn--sm btn--primary" onClick={() => void saveStaffEdit()}>Save</button> <button className="btn btn--sm btn--ghost" onClick={() => setEditingStaff(null)}>Cancel</button></> : <><button className="btn btn--sm btn--ghost" onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button> <button className="btn btn--sm btn--danger" onClick={() => void removeStaff(s.id)}>Delete</button></>}</td>}
+                    <td data-label="Phone" className="mono">{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td>
+                    <td data-label="Duty"><span className={`duty-status${s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
+                    {isAdmin && <td data-label="Actions"><div className="table-actions">{editingStaff?.id === s.id ? <><button className="btn btn--sm btn--primary" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void saveStaffEdit()}>Save</button> <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff(null)}>Cancel</button></> : <><button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button> <button className="btn btn--sm btn--danger" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void removeStaff(s.id)}>Delete</button></>}</div></td>}
                   </tr>
                 ))}
               </tbody>

@@ -1,75 +1,88 @@
-import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
-import Dropdown from '../components/Dropdown';
-import { toast } from '../util';
+import { FormDropdown } from '../components/Dropdown';
+import { createSandboxTicket, sandboxApi } from '../api/mock/mockApi';
+import type { Category, Priority, Zone } from '../models';
+import { toast, withProgress } from '../util';
 
-type MockTicket = { id: string; title: string; location: string; status: string; priority: string; assignee: string; due: string };
-const KEY = 'myhanns_sandbox_tickets_v1';
-const read = (): MockTicket[] => { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]') as MockTicket[]; } catch { return []; } };
 export default function SandboxPanel() {
   const { sandbox } = useWorkspace();
-  return sandbox ? <SandboxTickets /> : <Navigate to="/tickets" replace />;
+  return sandbox ? <DemoSetup /> : <Navigate to="/tickets" replace />;
 }
 
-function SandboxTickets() {
-  const [tickets, setTickets] = useState(read);
-  const [draft, setDraft] = useState<MockTicket>({ id: '', title: '', location: '', status: 'pending', priority: 'Normal', assignee: '', due: '' });
-  const persist = (rows: MockTicket[]) => { setTickets(rows); localStorage.setItem(KEY, JSON.stringify(rows)); };
-  const generate = () => persist([
-    { id: crypto.randomUUID(), title: 'Leaking pipe', location: 'Block A, Level 2', status: 'pending', priority: 'Urgent', assignee: '', due: '' },
-    { id: crypto.randomUUID(), title: 'Replace corridor light', location: 'Block B, Level 1', status: 'in_progress', priority: 'Normal', assignee: 'Daniel Tan', due: '' },
-    { id: crypto.randomUUID(), title: 'Clear garden drain', location: 'Garden path', status: 'completed', priority: 'Low', assignee: 'Mei Ling', due: '' },
-  ]);
-  const save = () => { if (!draft.title.trim()) { toast('Enter a ticket title.', 'err'); return; } persist(draft.id ? tickets.map((t) => t.id === draft.id ? draft : t) : [...tickets, { ...draft, id: crypto.randomUUID() }]); setDraft({ id: '', title: '', location: '', status: 'pending', priority: 'Normal', assignee: '', due: '' }); };
-  return (
-    <div className="sandbox-panel">
-      <div className="page-head">
-        <div className="left">
-          <h1>Sandbox Tickets</h1>
-          <p>Tickets created here stay on this page and are saved in this browser.</p>
-        </div>
-        <div className="actions">
-          <button className="btn btn--primary" onClick={generate}>Generate Test Data</button>
-          <button className="btn btn--danger" onClick={() => persist([])}>Clear all</button>
-        </div>
-      </div>
-      <div className="card">
-        <h2>{draft.id ? 'Edit mock ticket' : 'Add mock ticket'}</h2>
-        <div className="filterbar sandbox-ticket-fields">
-          <input type="text" aria-label="Ticket title" placeholder="Ticket title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-          <input type="text" aria-label="Location" placeholder="Location" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
-          <Dropdown
-            value={draft.status}
-            onChange={(status) => setDraft({ ...draft, status })}
-            ariaLabel="Sandbox status"
-            options={[
-              { value: 'pending', label: 'Pending' },
-              { value: 'in_progress', label: 'In Progress' },
-              { value: 'completed', label: 'Completed' },
-              { value: 'rejected', label: 'Rejected' },
-            ]}
-          />
-          <input type="text" aria-label="Assignee" placeholder="Assignee" value={draft.assignee} onChange={(e) => setDraft({ ...draft, assignee: e.target.value })} />
-          <button className="btn btn--primary" onClick={save}>Save ticket</button>
-        </div>
-      </div>
-      <div className="card table-wrap">
-        <table className="tbl">
-          <thead><tr><th>Ticket</th><th>Location</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Actions</th></tr></thead>
-          <tbody>
-            {tickets.map((ticket) => (
-              <tr key={ticket.id}>
-                <td>{ticket.title}</td><td>{ticket.location}</td><td>{ticket.status}</td><td>{ticket.priority}</td><td>{ticket.assignee || 'None'}</td>
-                <td>
-                  <button className="btn btn--sm btn--ghost" onClick={() => setDraft(ticket)}>Edit</button>{' '}
-                  <button className="btn btn--sm btn--danger" onClick={() => persist(tickets.filter((row) => row.id !== ticket.id))}>Delete</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+function DemoSetup() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [residents, setResidents] = useState<Awaited<ReturnType<typeof sandboxApi.listResidents>>>([]);
+  async function loadResidents() {
+    setResidents((await sandboxApi.listResidents()).filter(r => !r.archived));
+  }
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [restoring, setRestoring] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  useEffect(() => {
+    loadResidents().catch(() => toast('Could not load residents.', 'err'));
+    sandboxApi.listCategories().then(setCategories).catch(() => toast('Could not load categories.', 'err'));
+  }, []);
+
+  async function reset() {
+    setRestoring(true);
+    try {
+      await sandboxApi.resetDemo();
+      await withProgress(sandboxApi.listTickets({}));
+      await loadResidents();
+      setResetting(false);
+      toast('Demo residents, tickets and staff requests restored.');
+      navigate('/sandbox', { replace: true });
+    } catch {
+      toast('Could not restore the demo. Check browser storage.', 'err');
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  return <>
+    <div className="page-head">
+      <div className="left"><h1>Demo setup</h1><p>Rehearse a complete workflow with local tickets, staff and reports.</p></div>
+      <button className="btn btn--ghost" onClick={() => setResetting(true)}><i className="fa-solid fa-rotate-left" /> Reset demo</button>
     </div>
-  );
+    {resetting && <div className="card" role="alert">
+      <h2>Restore the starting data?</h2>
+      <p>This replaces all sandbox residents, tickets, staff changes, photos and decisions in this browser. Normal records are unaffected.</p>
+      <div className="actions"><button className="btn btn--ghost" onClick={() => setResetting(false)}>Cancel</button>
+        <button className="btn btn--danger" disabled={restoring} aria-busy={restoring} onClick={() => void reset()}>Restore demo data</button></div>
+    </div>}
+    <div className="scenario-grid">
+      <Link to="/tickets?scope=unassigned"><i className="fa-solid fa-user-plus" /><strong>Assign a ticket</strong>Choose a pending issue, set a deadline and assign a staff member.</Link>
+      <Link to="/requests"><i className="fa-regular fa-clock" /><strong>Review a deadline</strong>Approve the lift repair extension, then check the overdue count.</Link>
+      <Link to="/statistics"><i className="fa-solid fa-chart-line" /><strong>Show the impact</strong>Compare ticket totals, overdue work and resident ratings.</Link>
+    </div>
+    <form className="card demo-form" onSubmit={event => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      try {
+        const ticket = createSandboxTicket(String(data.get('title')), String(data.get('location')), data.get('zone') as Zone, data.get('priority') as Priority, Number(data.get('category')), Number(data.get('resident')));
+        toast('Report added to the sandbox ticket pool.');
+        navigate('/tickets?search=' + encodeURIComponent(ticket.ticket_no));
+      } catch (e) { toast(e instanceof Error ? e.message : 'Could not add report.', 'err'); }
+    }}>
+      <h2>Simulate a resident report</h2>
+      <p>Use the example or enter your own issue. The report follows the same routing rules as other sandbox tickets.</p>
+      <div className="demo-fields">
+        <FormDropdown label="Resident" name="resident" key={params.get('resident')} defaultValue={Number(params.get('resident'))}
+          options={residents.map(r => ({ value: r.id, label: `${r.name} · ${r.email}` }))} />
+        <label>Issue<input name="title" type="text" required defaultValue="Leaking pipe" /></label>
+        <label>Location<input name="location" type="text" required defaultValue="Block A, Level 2" /></label>
+        <FormDropdown label="Category" name="category" defaultValue={5}
+          options={categories.map(c => ({ value: c.id, label: c.name }))} />
+        <FormDropdown label="Zone" name="zone" options={['A', 'B'].map(value => ({ value, label: value }))} />
+        <FormDropdown label="Priority" name="priority" options={[
+          { value: 'urgent', label: 'Urgent' }, { value: 'normal', label: 'Normal' }, { value: 'low', label: 'Low' },
+        ]} />
+      </div>
+      {!residents.length && <p>Add or restore an active resident in <Link to="/residents">Residents</Link> to submit a report.</p>}
+      <button className="btn btn--primary" disabled={!categories.length || !residents.length}>Create and view ticket <i className="fa-solid fa-arrow-right" /></button>
+    </form>
+  </>;
 }

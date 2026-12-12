@@ -51,6 +51,7 @@ export interface User {
   name: string;
   email: string;
   phone?: string;
+  archived?: boolean;
   role: Role;
   /** Profession codes (see api/professions.ts) — staff only. */
   professions: string[];
@@ -155,6 +156,7 @@ export interface TicketFilter {
   search?: string;
   /** 'unassigned' — admin: needs manual assignment; staff: the public pool. */
   scope?: TicketScope;
+  includeRatings?: boolean;
 }
 
 // --- Statistics -----------------------------------------------------------

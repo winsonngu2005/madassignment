@@ -27,7 +27,8 @@ import type {
 import { CATEGORY_PROFESSIONS } from '../professions';
 import { USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
-import { Db, buildSeed, iso, seedSandboxRequests } from './db';
+import { needsAssignment } from '../../queue';
+import { Db, buildSeed, iso, seedSandboxHistory, seedSandboxRequests, seedSandboxResidents } from './db';
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const SANDBOX_DATABASE_KEY = 'myhanns_sandbox_mock_db_v1';
@@ -64,7 +65,12 @@ function load(databaseKey: string): Db {
             ticket.acceptance_due_at = iso(new Date(completed.getTime() + 48 * 60 * 60 * 1000));
           }
         });
-        let changed = databaseKey === SANDBOX_DATABASE_KEY && seedSandboxRequests(db);
+        let changed = false;
+        if (databaseKey === SANDBOX_DATABASE_KEY) {
+          changed = seedSandboxRequests(db);
+          if (seedSandboxHistory(db)) changed = true;
+          if (seedSandboxResidents(db)) changed = true;
+        }
         db.users.filter((u) => u.role === 'admin' && u.name === 'Admin Alice').forEach((u) => { u.name = 'Jia Ying'; changed = true; });
         db.tickets.forEach((ticket) => {
           if (ticket.acceptance_status === 'awaiting_acceptance' && ticket.acceptance_due_at && new Date(ticket.acceptance_due_at.replace(' ', 'T')).getTime() <= Date.now()) {
@@ -79,11 +85,16 @@ function load(databaseKey: string): Db {
         return db;
       }
     }
-  } catch {
-    /* corrupted — reseed */
+  } catch (err) {
+    // A storage error must never replace existing tickets with fresh sample data.
+    if (!(err instanceof SyntaxError)) throw err;
   }
   const db = buildSeed();
-  if (databaseKey === SANDBOX_DATABASE_KEY) seedSandboxRequests(db);
+  if (databaseKey === SANDBOX_DATABASE_KEY) {
+    seedSandboxRequests(db);
+    seedSandboxHistory(db);
+    seedSandboxResidents(db);
+  }
   save(databaseKey, db);
   return db;
 }
@@ -304,6 +315,41 @@ const createMockApi = (databaseKey: string) => ({
     return { ...user, token: `mock-jwt-${user.id}-${Date.now()}` };
   },
 
+  async listResidents() {
+    assertAdmin(currentActor());
+    const db = load(databaseKey);
+    const counts = new Map<number, number>();
+    for (const { resident_id } of db.tickets) {
+      counts.set(resident_id, (counts.get(resident_id) ?? 0) + 1);
+    }
+    return db.users.filter(u => u.role === 'resident').map(({ id, name, email, phone, archived }) =>
+      ({ id, name, email, phone, archived: !!archived, reports: counts.get(id) ?? 0 }));
+  },
+
+  async saveResident(id: number | undefined, input: Pick<User, 'name' | 'email' | 'phone' | 'archived'>) {
+    assertAdmin(currentActor());
+    const db = load(databaseKey);
+    const name = input.name.trim();
+    const email = input.email.trim().toLowerCase();
+    if (!name || !/^\S+@[^@\s]+\.\S+$/.test(email)) throw new Error('Enter a name and valid email address.');
+    if (db.users.some(u => u.id !== id && u.email.toLowerCase() === email)) {
+      throw new Error('That email is already registered.');
+    }
+    const details = { name, email, phone: input.phone?.trim() || undefined, archived: !!input.archived };
+    if (id === undefined) {
+      db.users.push({ ...details, id: Math.max(...db.users.map(u => u.id)) + 1,
+        role: 'resident', professions: [], zones: [] });
+    } else {
+      const resident = db.users.find(u => u.id === id && u.role === 'resident');
+      if (!resident) throw new Error('Resident not found.');
+      Object.assign(resident, details);
+      for (const ticket of db.tickets) {
+        if (ticket.resident_id === id) ticket.resident_name = name;
+      }
+    }
+    save(databaseKey, db);
+  },
+
   async listStaff(): Promise<User[]> {
     return load(databaseKey).users.filter((u) => u.role === 'staff');
   },
@@ -438,7 +484,7 @@ const createMockApi = (databaseKey: string) => ({
       if (filter.priority && t.priority !== filter.priority) return false;
       if (filter.zone && t.zone !== filter.zone) return false;
       if (filter.assignee_id && t.assignee_id !== filter.assignee_id) return false;
-      if (filter.scope === 'unassigned' && (t.assignee_id && t.due_at)) return false;
+      if (filter.scope === 'unassigned' && !needsAssignment(t)) return false;
       if (filter.scope === 'own' && t.assignee_id !== actor?.id) return false;
       if (q) {
         const hay = `${t.ticket_no} ${t.title} ${t.location_desc} ${t.resident_name} ${t.category_name} ${t.zone} ${t.assignee_name ?? ''}`.toLowerCase();
@@ -447,7 +493,7 @@ const createMockApi = (databaseKey: string) => ({
       return true;
     });
 
-    if (filter.status === 'completed') {
+    if (filter.includeRatings || filter.status === 'completed') {
       const ratings = new Map(db.ratings.map((rating) => [rating.ticket_id, rating]));
       list = list.map((ticket) => ({ ...ticket, rating: ratings.get(ticket.id) ?? null }));
     }
@@ -462,7 +508,7 @@ const createMockApi = (databaseKey: string) => ({
   /** Count of pending tickets without an assignee — feeds the red badge. */
   async unassignedCount(): Promise<number> {
     const db = load(databaseKey);
-    return db.tickets.filter((t) => t.status === 'pending' && !t.assignee_id && !t.is_public && !t.offered_staff_ids?.length).length;
+    return db.tickets.filter(needsAssignment).length;
   },
 
   async getTicket(id: number): Promise<TicketBundle> {
@@ -587,6 +633,7 @@ const createMockApi = (databaseKey: string) => ({
       if (t.assignee_id !== staff.id) {
         changes.push(`assignee → ${staff.name}`);
         t.assignee_id = staff.id;
+        t.offered_staff_ids = [];
         t.assignee_name = staff.name;
         t.auto_assigned = false;
         t.is_public = false;
@@ -953,3 +1000,29 @@ const createMockApi = (databaseKey: string) => ({
 
 export const mockApi = createMockApi('cst_admin_mock_db_v2');
 export const sandboxApi = createMockApi(SANDBOX_DATABASE_KEY);
+
+// Scenario controls are deliberately bound to the sandbox database only.
+export function createSandboxTicket(title: string, location: string, zone: Ticket['zone'], priority: Ticket['priority'], categoryId: number, residentId: number) {
+  assertAdmin(currentActor());
+  const db = load(SANDBOX_DATABASE_KEY);
+  const category = db.categories.find(c => c.id === categoryId);
+  const resident = db.users.find(u => u.role === 'resident' && u.id === residentId && !u.archived);
+  if (!resident) throw new Error('Select an active resident.');
+  if (!category || !title.trim() || !location.trim()) throw new Error('Check the report details.');
+  const id = ++db.seq.ticket;
+  const now = iso(new Date());
+  const ticket: Ticket = {
+    id, ticket_no: `CS-${now.slice(0, 10).replace(/-/g, '')}-${String(id).padStart(4, '0')}`,
+    resident_id: resident.id, resident_name: resident.name, category_id: category.id,
+    category_code: category.code, category_name: category.name, zone, priority,
+    title: title.trim(), location_desc: location.trim(), photo_urls: [], status: 'pending',
+    is_public: false, requests: [], created_at: now, updated_at: now, is_demo: true,
+    offered_staff_ids: [], work_tasks: [], handoff_count: 0, acceptance_status: 'not_ready',
+  };
+  db.tickets.push(ticket);
+  db.logs.push({ id: ++db.seq.log, ticket_id: id, from_status: null, to_status: 'pending',
+    actor_name: resident.name, note: 'Resident submitted a report.', created_at: now });
+  autoAssign(db, ticket);
+  save(SANDBOX_DATABASE_KEY, db);
+  return ticket;
+}

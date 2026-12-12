@@ -1,5 +1,6 @@
+import { sampleCompletionFile } from '../api/mock/db';
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
 import Modal from '../components/Modal';
 import PhotoViewer from '../components/PhotoViewer';
@@ -9,7 +10,7 @@ import StatusStepper from '../components/StatusStepper';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
 import type { AssignPayload, EditTicketPayload, Priority, TicketBundle, TicketRequest, User } from '../models';
-import { toast } from '../util';
+import { toast, withProgress } from '../util';
 
 function pad(n: number) {
   return String(n).padStart(2, '0');
@@ -38,9 +39,11 @@ const REQ_LABEL: Record<string, string> = {
 };
 
 export default function TicketDetailPage() {
-  const { api } = useWorkspace();
+  const { api, sandbox } = useWorkspace();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const from = useLocation().state?.from as string | undefined;
+  const origin = from === '/requests' || from?.startsWith('/tickets?') ? from : '/tickets';
   const { user, isAdmin } = useAuth();
   const ticketId = Number(id);
 
@@ -93,7 +96,7 @@ export default function TicketDetailPage() {
   const run = async (fn: () => Promise<TicketBundle>, okMsg: string) => {
     setBusy(true);
     try {
-      const result = await fn();
+      const result = await withProgress(fn());
       setBundle(result);
       setDialog(null);
       toast(okMsg);
@@ -143,7 +146,9 @@ export default function TicketDetailPage() {
   const [supportStaffId, setSupportStaffId] = useState<number | ''>('');
   const [supportReason, setSupportReason] = useState('');
 
-  const onPickPhotos = (files: FileList | null) => {
+  useEffect(() => () => completePreviews.forEach(url => URL.revokeObjectURL(url)), [completePreviews]);
+
+  const onPickPhotos = (files: FileList | File[] | null) => {
     const picked = Array.from(files ?? []).slice(0, 3);
     setCompletePhotos(picked);
     setCompletePreviews(picked.map((f) => URL.createObjectURL(f)));
@@ -162,6 +167,7 @@ export default function TicketDetailPage() {
 
   // ---- admin request decisions ----
   const decideRequest = (req: TicketRequest, approve: boolean) => {
+    if (!window.confirm(`${approve ? 'Approve' : 'Decline'} this ${REQ_LABEL[req.type]} request for ${ticket?.ticket_no}?`)) return;
     void run(
       () =>
         approve
@@ -171,7 +177,7 @@ export default function TicketDetailPage() {
     );
   };
 
-  if (loading && !bundle) return <div className="spinner">Loading ticket…</div>;
+  if (loading && !bundle) return <div className="spinner" role="status">Loading ticket…</div>;
   if (error && !bundle) return <div className="err-box">{error}</div>;
   if (!ticket || !bundle) return null;
 
@@ -188,10 +194,11 @@ export default function TicketDetailPage() {
 
   return (
     <>
+      {busy && !dialog && <div className="saving-status" role="status">Updating ticket…</div>}
       <div className="detail-back">
-        <button className="btn btn--ghost" onClick={() => navigate('/tickets')}>
+        <button className="btn btn--ghost" onClick={() => navigate(origin, {replace:true})}>
           <i className="fa-solid fa-arrow-left" aria-hidden="true" />
-          Back to pool
+          {origin === '/requests' ? 'Back to requests' : origin.includes('scope=unassigned') ? 'Back to unassigned' : 'Back to pool'}
         </button>
       </div>
 
@@ -202,17 +209,182 @@ export default function TicketDetailPage() {
           {ticket.is_demo && <span className="badge badge--demo">DEMO</span>}
           {ticket.auto_assigned && (
             <span className="zone-tag" title="Auto-matched from zone + category">
-              auto-assigned
+              {ticket.assignee_id ? 'Auto-assigned' : 'Offered to staff'}
             </span>
           )}
           {ticket.is_public && !ticket.assignee_id && <span className="badge badge--demo">public pool</span>}
         </h1>
         <p style={{ margin: '4px 0 0', fontWeight: 600 }}>{ticket.title}</p>
-        <StatusStepper ticket={ticket} logs={bundle.logs} />
+        <StatusStepper key={ticket.status} ticket={ticket} logs={bundle.logs} />
         {(ticket.admin_attention || ticket.acceptance_status === 'rework') && <div className="ticket-alert"><b>Admin coordination needed.</b> {ticket.admin_attention_reason || 'This ticket needs review.'} Handoffs: {ticket.handoff_count ?? 0}. {ticket.rework_reason && <>Rework reason: {ticket.rework_reason}</>}</div>}
         {ticket.acceptance_status === 'awaiting_acceptance' && <div className="info-banner"><b>Awaiting resident acceptance.</b> Auto-accept is due {ticket.acceptance_due_at || '48 hours after completion'}.</div>}
       </div>
 
+      {['pending','accepted','in_progress'].includes(ticket.status) && (isAdmin || isMine) && (
+      <div className="card" style={{ marginTop: 16 }}>
+        <h2>Actions</h2>
+
+        {isAdmin && (
+          <div className="action-row">
+            {ticket.status === 'pending' && (
+              <>
+                <button className="btn btn--primary" disabled={busy} onClick={openEdit}>
+                  <i className="fa-solid fa-user-pen" aria-hidden="true" />
+                  {ticket.assignee_id ? 'Edit assignment' : 'Assign staff'}
+                </button>
+                {ticket.assignee_id && <button className="btn btn--ghost" disabled={busy}
+                  onClick={() => void run(() => api.forceAccept(ticket.id), 'Staff forced to accept.')}>
+                  Force accept
+                </button>}
+                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
+                  <i className="fa-solid fa-ban" aria-hidden="true" />
+                  Reject
+                </button>
+                <button
+                  className="btn btn--ghost"
+                  disabled={busy}
+                  onClick={() => setDialog('release')}
+                  title="Clear the assignee so any staff can take it"
+                >
+                  <i className="fa-solid fa-share-nodes" aria-hidden="true" />
+                  Put in public pool
+                </button>
+              </>
+            )}
+            {ticket.status === 'accepted' && (
+              <>
+                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
+                  <i className="fa-solid fa-user-gear" aria-hidden="true" />
+                  Edit assignment
+                </button>
+                <button
+                  className="btn btn--ok"
+                  disabled={busy}
+                  onClick={() => void run(() => api.startTicket(ticket.id), 'Work started.')}
+                >
+                  <i className="fa-solid fa-play" aria-hidden="true" />
+                  Start solving
+                </button>
+                <button
+                  className="btn btn--ghost"
+                  disabled={busy}
+                  onClick={() => setDialog('release')}
+                  title="Send it back to pending in the public pool"
+                >
+                  <i className="fa-solid fa-share-nodes" aria-hidden="true" />
+                  Put in public pool
+                </button>
+              </>
+            )}
+            {ticket.status === 'in_progress' && (
+              <>
+                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
+                  <i className="fa-solid fa-user-gear" aria-hidden="true" />
+                  Edit assignment
+                </button>
+                <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
+                  <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
+                  Mark completed
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {!isAdmin && isMine && (
+          <div className="action-row">
+            {ticket.status === 'pending' && (
+              <>
+                <button
+                  className="btn btn--ok"
+                  disabled={busy}
+                  onClick={() => void run(() => api.acceptTicket(ticket.id), 'Ticket accepted.')}
+                >
+                  <i className="fa-solid fa-check" aria-hidden="true" />
+                  Accept
+                </button>
+                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
+                  <i className="fa-solid fa-ban" aria-hidden="true" />
+                  Reject
+                </button>
+              </>
+            )}
+            {ticket.status === 'accepted' && (
+              <>
+                <button className="btn btn--ok" disabled={busy} onClick={() => void run(() => api.startTicket(ticket.id), 'Work started.')}>
+                  <i className="fa-solid fa-play" aria-hidden="true" />
+                  Start Processing
+                </button>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
+                    setDialog('coWorker');
+                  }}
+                >
+                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
+                  Pull a co-worker
+                </button>
+                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
+                  <i className="fa-solid fa-ban" aria-hidden="true" />
+                  Reject
+                </button>
+              </>
+            )}
+            {ticket.status === 'in_progress' && (
+              <>
+                <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
+                  <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
+                  Mark completed
+                </button>
+                <button className="btn btn--primary" disabled={busy} onClick={() => { setSupportStaffId(staff.find((s) => s.id !== user?.id && s.duty_status === 'on_duty' && s.zones.includes(ticket.zone))?.id ?? ''); setSupportReason(''); setDialog('support'); }}>
+                  <i className="fa-solid fa-life-ring" aria-hidden="true" />
+                  Call for Support
+                </button>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setMoreTimeDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
+                    setDialog('moreTime');
+                  }}
+                >
+                  <i className="fa-regular fa-clock" aria-hidden="true" />
+                  Ask for more time
+                </button>
+                <button className="btn btn--primary" disabled={busy} onClick={() => setDialog('reassignReq')}>
+                  <i className="fa-solid fa-people-arrows" aria-hidden="true" />
+                  Ask to change staff
+                </button>
+                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('cancelReq')}>
+                  <i className="fa-solid fa-circle-xmark" aria-hidden="true" />
+                  Ask to cancel
+                </button>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
+                    setDialog('coWorker');
+                  }}
+                >
+                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
+                  Pull a co-worker
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        <p style={{ color: 'var(--ink-soft)', margin: '10px 0 0' }}>
+          {isAdmin
+            ? 'Changes appear in the resident’s ticket history.'
+            : 'Reject / co-worker / extension / reassignment / cancellation requests go to the admin for approval.'}
+        </p>
+      </div>
+
+      )}
       {ticket.work_tasks && ticket.work_tasks.length > 0 && <div className="card" style={{ marginTop: 16 }}><h2>Work plan</h2><div className="work-task-list">{ticket.work_tasks.map((task) => <div key={task.id} className={`work-task${task.task_status === 'blocked' ? ' is-blocked' : ''}`}><span><b>{task.sequence_no}. {task.task_label}</b><small style={{ display: 'block', color: 'var(--ink-soft)' }}>{task.assignee_name || 'Awaiting assignment'}{task.blocked_by_task_id ? ' · waiting for prerequisite' : ''}</small></span><span className={`badge badge--${task.task_status === 'completed' ? 'completed' : task.task_status === 'blocked' ? 'rejected' : task.task_status === 'in_progress' ? 'in_progress' : 'pending'}`}>{task.task_status.replace('_', ' ')}</span></div>)}</div></div>}
 
       <div className="grid-2" style={{ marginTop: 16 }}>
@@ -411,183 +583,10 @@ export default function TicketDetailPage() {
         </div>
       )}
 
-      {/* ---------- actions pinned at the bottom ---------- */}
-      <div className="card" style={{ marginTop: 16 }}>
-        <h2>Actions</h2>
-
-        {isAdmin && (
-          <div className="action-row">
-            {ticket.status === 'pending' && (
-              <>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy || !ticket.assignee_id}
-                  onClick={() => void run(() => api.forceAccept(ticket.id), 'Staff forced to accept.')}
-                  title={ticket.assignee_id ? 'Force the assigned staff to accept' : 'Assign a staff first'}
-                >
-                  <i className="fa-solid fa-user-check" aria-hidden="true" />
-                  Force accept
-                </button>
-                <button className="btn btn--primary" disabled={busy} onClick={openEdit}>
-                  <i className="fa-solid fa-pen" aria-hidden="true" />
-                  Edit
-                </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
-                  <i className="fa-solid fa-ban" aria-hidden="true" />
-                  Reject
-                </button>
-                <button
-                  className="btn btn--ghost"
-                  disabled={busy}
-                  onClick={() => setDialog('release')}
-                  title="Clear the assignee so any staff can take it"
-                >
-                  <i className="fa-solid fa-share-nodes" aria-hidden="true" />
-                  Put in public pool
-                </button>
-              </>
-            )}
-            {ticket.status === 'accepted' && (
-              <>
-                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
-                  <i className="fa-solid fa-user-gear" aria-hidden="true" />
-                  Adjust
-                </button>
-                <button
-                  className="btn btn--ok"
-                  disabled={busy}
-                  onClick={() => void run(() => api.startTicket(ticket.id), 'Work started.')}
-                >
-                  <i className="fa-solid fa-play" aria-hidden="true" />
-                  Start solving
-                </button>
-                <button
-                  className="btn btn--ghost"
-                  disabled={busy}
-                  onClick={() => setDialog('release')}
-                  title="Send it back to pending in the public pool"
-                >
-                  <i className="fa-solid fa-share-nodes" aria-hidden="true" />
-                  Put in public pool
-                </button>
-              </>
-            )}
-            {ticket.status === 'in_progress' && (
-              <>
-                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
-                  <i className="fa-solid fa-user-gear" aria-hidden="true" />
-                  Adjust
-                </button>
-                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
-                  <i className="fa-solid fa-people-arrows" aria-hidden="true" />
-                  Reassign
-                </button>
-                <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
-                  <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
-                  Mark completed
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {!isAdmin && isMine && (
-          <div className="action-row">
-            {ticket.status === 'pending' && (
-              <>
-                <button
-                  className="btn btn--ok"
-                  disabled={busy}
-                  onClick={() => void run(() => api.acceptTicket(ticket.id), 'Ticket accepted.')}
-                >
-                  <i className="fa-solid fa-check" aria-hidden="true" />
-                  Accept
-                </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
-                  <i className="fa-solid fa-ban" aria-hidden="true" />
-                  Reject
-                </button>
-              </>
-            )}
-            {ticket.status === 'accepted' && (
-              <>
-                <button className="btn btn--ok" disabled={busy} onClick={() => void run(() => api.startTicket(ticket.id), 'Work started.')}>
-                  <i className="fa-solid fa-play" aria-hidden="true" />
-                  Start Processing
-                </button>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={() => {
-                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
-                    setDialog('coWorker');
-                  }}
-                >
-                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
-                  Pull a co-worker
-                </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
-                  <i className="fa-solid fa-ban" aria-hidden="true" />
-                  Reject
-                </button>
-              </>
-            )}
-            {ticket.status === 'in_progress' && (
-              <>
-                <button className="btn btn--ok" disabled={busy} onClick={() => setDialog('complete')}>
-                  <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
-                  Mark completed
-                </button>
-                <button className="btn btn--primary" disabled={busy} onClick={() => { setSupportStaffId(staff.find((s) => s.id !== user?.id && s.duty_status === 'on_duty' && s.zones.includes(ticket.zone))?.id ?? ''); setSupportReason(''); setDialog('support'); }}>
-                  <i className="fa-solid fa-life-ring" aria-hidden="true" />
-                  Call for Support
-                </button>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={() => {
-                    setMoreTimeDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
-                    setDialog('moreTime');
-                  }}
-                >
-                  <i className="fa-regular fa-clock" aria-hidden="true" />
-                  Ask for more time
-                </button>
-                <button className="btn btn--primary" disabled={busy} onClick={() => setDialog('reassignReq')}>
-                  <i className="fa-solid fa-people-arrows" aria-hidden="true" />
-                  Ask to change staff
-                </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('cancelReq')}>
-                  <i className="fa-solid fa-circle-xmark" aria-hidden="true" />
-                  Ask to cancel
-                </button>
-                <button
-                  className="btn btn--primary"
-                  disabled={busy}
-                  onClick={() => {
-                    setCoWorkerId(staff.find((s) => s.id !== user?.id)?.id ?? '');
-                    setDialog('coWorker');
-                  }}
-                >
-                  <i className="fa-solid fa-user-plus" aria-hidden="true" />
-                  Pull a co-worker
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        <p style={{ color: 'var(--ink-soft)', margin: '10px 0 0' }}>
-          {isAdmin
-            ? 'Every action writes one row into the status history; the resident sees the same timeline in the mobile app.'
-            : 'Reject / co-worker / extension / reassignment / cancellation requests go to the admin for approval.'}
-        </p>
-      </div>
-
       {/* ---------- dialogs ---------- */}
 
       {dialog === 'assign' && (
-        <Modal title="Assign / adjust ticket" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Assign / adjust ticket" onClose={() => setDialog(null)}>
           <div className="field">
             <span className="lbl">Assignee</span>
             <Dropdown
@@ -623,7 +622,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -650,7 +649,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'edit' && (
-        <Modal title="Edit ticket" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title={ticket.assignee_id ? 'Edit assignment' : 'Assign staff'} onClose={() => setDialog(null)}>
           <div className="info-banner">
             Change the responsible staff, the target completion, the priority — the note goes into the
             status history.
@@ -690,7 +689,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -717,13 +716,13 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'release' && (
-        <Modal title="Put ticket in the public pool" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Put ticket in the public pool" onClose={() => setDialog(null)}>
           <div className="info-banner">
             The ticket keeps its zone + category but loses its assignee; any staff (from either zone)
             can accept it from their Ticket Pool.
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -739,7 +738,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'complete' && (
-        <Modal title="Mark ticket completed" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Mark ticket completed" onClose={() => setDialog(null)}>
           <div className="field">
             <span className="lbl">Does another colleague need to relay / wrap up?</span>
             <div className="chip-row">{[{ code: 'cleaner', label: 'Cleaning / mopping' }, { code: 'masonry_odd_job', label: 'Masonry / odd-job' }].map((task) => <button key={task.code} type="button" className={`chip${relayTasks.includes(task.code) ? ' is-on' : ''}`} onClick={() => setRelayTasks((current) => current.includes(task.code) ? current.filter((x) => x !== task.code) : [...current, task.code])}>{task.label}{relayTasks.includes(task.code) ? ` · Step ${relayTasks.indexOf(task.code) + 1}` : ''}</button>)}</div>
@@ -756,6 +755,7 @@ export default function TicketDetailPage() {
           <div className="field">
             <span className="lbl">After-repair photos (maximum 3)</span>
             <input type="file" accept="image/*" multiple onChange={(e) => onPickPhotos(e.target.files)} />
+            {sandbox && !completePhotos.length && <button type="button" className="btn btn--ghost" onClick={() => onPickPhotos([sampleCompletionFile()])}>Use sandbox sample image</button>}
           </div>
           {completePreviews.length > 0 && (
             <div className="photo-preview">
@@ -765,7 +765,7 @@ export default function TicketDetailPage() {
             </div>
           )}
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -791,16 +791,16 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'support' && (
-        <Modal title="Call for Support / Prerequisite Handling" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Call for Support / Prerequisite Handling" onClose={() => setDialog(null)}>
           <div className="info-banner">Your task will pause as blocked. Select an on-duty colleague who covers this ticket’s zone.</div>
           <div className="field"><span className="lbl">On-duty colleague</span><Dropdown value={supportStaffId} onChange={(value) => setSupportStaffId(value)} ariaLabel="Support colleague" options={staff.filter((s) => s.id !== user?.id && s.duty_status === 'on_duty' && s.zones.includes(ticket.zone)).map((s) => ({ value: s.id, label: `${s.name} · ${s.professions.map((p) => p.replace(/_/g, ' ')).join(', ')}` }))}/></div>
           <div className="field"><span className="lbl">Prerequisite work needed</span><textarea value={supportReason} onChange={(e) => setSupportReason(e.target.value)} placeholder="e.g. ceiling leak must be fixed before cleaning can continue"/></div>
-          <div className="modal-actions"><button className="btn btn--ghost" onClick={() => setDialog(null)}>Cancel</button><button className="btn btn--primary" disabled={busy || !supportStaffId || !supportReason.trim()} onClick={() => void run(() => api.callForSupport(ticket.id, Number(supportStaffId), supportReason.trim()), 'Support task assigned; current work is blocked until it is completed.')}>Send support task</button></div>
+          <div className="modal-actions"><button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>Cancel</button><button className="btn btn--primary" disabled={busy || !supportStaffId || !supportReason.trim()} onClick={() => void run(() => api.callForSupport(ticket.id, Number(supportStaffId), supportReason.trim()), 'Support task assigned; current work is blocked until it is completed.')}>Send support task</button></div>
         </Modal>
       )}
 
       {dialog === 'reject' && (
-        <Modal
+        <Modal busy={busy}
           title={isAdmin ? 'Reject ticket' : 'Request rejection'}
           onClose={() => setDialog(null)}
         >
@@ -824,7 +824,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -848,7 +848,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'coWorker' && (
-        <Modal title="Pull a co-worker in" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Pull a co-worker in" onClose={() => setDialog(null)}>
           <div className="info-banner">
             The admin must approve before {`they`} join; after approval both of you appear on the
             ticket.
@@ -871,7 +871,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -897,7 +897,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'moreTime' && (
-        <Modal title="Ask for more time" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Ask for more time" onClose={() => setDialog(null)}>
           <div className="field">
             <span className="lbl">New target completion</span>
             <input
@@ -915,7 +915,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -941,7 +941,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'reassignReq' && (
-        <Modal title="Ask to change staff" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Ask to change staff" onClose={() => setDialog(null)}>
           <div className="info-banner">
             The admin decides: send you back, assign someone else, or release the ticket to the
             public pool.
@@ -955,7 +955,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button
@@ -973,7 +973,7 @@ export default function TicketDetailPage() {
       )}
 
       {dialog === 'cancelReq' && (
-        <Modal title="Ask to cancel the ticket" onClose={() => setDialog(null)}>
+        <Modal busy={busy} title="Ask to cancel the ticket" onClose={() => setDialog(null)}>
           <div className="info-banner">
             Only the admin can actually cancel; if they approve, the resident sees the ticket as
             cancelled with your reason.
@@ -987,7 +987,7 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" onClick={() => setDialog(null)}>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
               Cancel
             </button>
             <button

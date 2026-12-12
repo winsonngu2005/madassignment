@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
 import Dropdown from '../components/Dropdown';
@@ -7,7 +7,8 @@ import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
 import { useAuth } from '../auth';
 import type { Category, Priority, Ticket, TicketStatus, User, Zone } from '../models';
-import { dueLabel, toast } from '../util';
+import { groupOf, needsAssignment } from '../queue';
+import { toast, withProgress } from '../util';
 
 type StatusFilter = Exclude<TicketStatus, 'completed'> | '';
 type RatingFilter = '' | 'unrated' | 1 | 2 | 3 | 4 | 5;
@@ -37,61 +38,41 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
-  const { api, sandbox } = useWorkspace();
-  const filterStorage = sandbox ? sessionStorage : localStorage;
+  const { api } = useWorkspace();
   const navigate = useNavigate();
   const { isAdmin, user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const showCompleted = params.get('tab') === 'completed';
+  const tab = params.get('scope') === 'unassigned' ? 'all' : params.get('tab') || 'all';
+  const showCompleted = tab === 'completed';
+  const [expanded, setExpanded] = useState(() => ['status','due','priority','category','zone','assignee','rating'].some(k => params.has(k)));
+  function update(values: Record<string, string | number>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) {
+      if (value === '') next.delete(key);
+      else next.set(key, String(value));
+    }
+    setParams(next, { replace: true });
+  }
 
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const latestRequest = useRef(0);
 
-  const [status, setStatus] = useState<StatusFilter>('');
-  const [ratingFilter, setRatingFilter] = useState<RatingFilter>('');
-  const [priority, setPriority] = useState<Priority | ''>('');
-  const [category, setCategory] = useState<number | ''>('');
-  const [zone, setZone] = useState<Zone | ''>('');
-  const [assignee, setAssignee] = useState<number | ''>('');
-  const [dueBucket, setDueBucket] = useState<'' | 'none' | 'almost' | 'overdue'>('');
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<SortKey>('priority');
+  const status = showCompleted ? '' : STATUS_OPTIONS.find(v => v === params.get('status')) ?? '';
+  const ratingFilter = showCompleted ? RATING_OPTIONS.find(v => String(v.value) === params.get('rating'))?.value ?? '' : '';
+  const priority = (params.get('priority') || '') as Priority | '';
+  const category = Number(params.get('category')) || '';
+  const zone = (params.get('zone') || '') as Zone | '';
+  const assignee = Number(params.get('assignee')) || '';
+  const dueBucket = (params.get('due') || '') as '' | 'none' | 'almost' | 'overdue';
+  const search = params.get('search') || '';
+  const sort = (params.get('sort') || 'priority') as SortKey;
+  const [pendingRow, setPendingRow] = useState<{id: number; action: 'save' | 'delete'} | null>(null);
   const [rowEdits, setRowEdits] = useState<Record<number, { assigneeId?: number; dueChoice?: string }>>({});
-  const [pinnedTicketId, setPinnedTicketId] = useState<number | null>(() => {
-    const saved = Number(filterStorage.getItem('myhanns_last_unassigned_ticket'));
-    return Number.isFinite(saved) && saved > 0 ? saved : null;
-  });
-
   const [categories, setCategories] = useState<Category[]>([]);
   const [staff, setStaff] = useState<User[]>([]);
-  useEffect(() => {
-    const requested = filterStorage.getItem('myhanns_ticket_status_filter');
-    if (requested === null) return;
-    if (requested === 'overdue') setDueBucket('overdue');
-    else setStatus(STATUS_OPTIONS.find((option) => option === requested) ?? '');
-    filterStorage.removeItem('myhanns_ticket_status_filter');
-  }, [filterStorage]);
-
-  const selectCompletionTab = (completed: boolean) => {
-    setStatus('');
-    const next = new URLSearchParams(params);
-    if (completed) next.set('tab', 'completed');
-    else next.delete('tab');
-    setParams(next);
-  };
-
-  const clearFilters = () => {
-    setStatus('');
-    setRatingFilter('');
-    setPriority('');
-    setCategory('');
-    setZone('');
-    setAssignee('');
-    setDueBucket('');
-    setSearch('');
-  };
+  const clearFilters = () => update({status:'', rating:'', priority:'', category:'', zone:'', assignee:'', due:'', search:''});
 
   // deep link support: /tickets?scope=unassigned from the sidebar badge
   const scope = params.get('scope') === 'unassigned' ? ('unassigned' as const) : undefined;
@@ -109,21 +90,14 @@ export default function TicketsPage() {
     }
   }, [api, isAdmin]);
 
-  const hasFilters = Boolean((showCompleted ? ratingFilter : status) || priority || category || zone || assignee || dueBucket || search.trim());
-  useEffect(() => {
-    if (scope !== 'unassigned' || hasFilters) {
-      setPinnedTicketId(null);
-      filterStorage.removeItem('myhanns_last_unassigned_ticket');
-    }
-  }, [filterStorage, scope, hasFilters]);
-
-  const reload = useCallback(async (silent = false) => {
+  const filterCount = [ratingFilter, status, priority, category, zone, assignee, dueBucket].filter(Boolean).length;
+  const reload = useCallback(async (silent = false, manual = false) => {
     const requestId = ++latestRequest.current;
     if (!silent) setLoading(true);
     setError('');
     try {
-      const results = await api.listTickets({
-        status: showCompleted ? 'completed' : status,
+      const request = api.listTickets({
+        includeRatings: showCompleted,
         priority,
         category_id: category || undefined,
         zone: zone || undefined,
@@ -131,28 +105,29 @@ export default function TicketsPage() {
         search: search.trim(),
         scope,
       });
+      const results = await (manual ? withProgress(request) : request);
       if (requestId !== latestRequest.current) return;
-      const dueFiltered = dueBucket ? results.filter((ticket) => {
-        if (dueBucket === 'none') return !ticket.due_at;
-        if (!ticket.due_at) return false;
-        const remaining = new Date(ticket.due_at.replace(' ', 'T')).getTime() - Date.now();
-        return dueBucket === 'overdue' ? remaining < 0 : remaining >= 0 && remaining <= 86_400_000;
-      }) : results;
-      setTickets(dueFiltered);
+      const visible = scope ? results.filter(needsAssignment) : results;
+      setTickets(visible);
     } catch (err) {
       if (requestId === latestRequest.current) setError(err instanceof Error ? err.message : 'Failed to load tickets.');
     } finally {
       if (requestId === latestRequest.current) setLoading(false);
     }
-  }, [api, status, priority, category, zone, assignee, search, scope, dueBucket, showCompleted]);
+  }, [api, priority, category, zone, assignee, search, scope, showCompleted]);
 
-  // debounce search
+  // A row action may finish after the user changes the search or filters.
+  const currentReload = useRef(reload);
   useEffect(() => {
+    currentReload.current = reload;
     const id = window.setTimeout(() => {
       void reload();
-    }, 250);
-    return () => window.clearTimeout(id);
-  }, [reload]);
+    }, search ? 220 : 0);
+    return () => {
+      latestRequest.current++;
+      window.clearTimeout(id);
+    };
+  }, [reload, search]);
 
   // Keep staff ticket offers current while the pool is open (mock equivalent
   // of the backend push notification channel).
@@ -162,9 +137,21 @@ export default function TicketsPage() {
     return () => window.clearInterval(timer);
   }, [isAdmin, reload]);
 
+  const filtered = useMemo(() => tickets.filter((ticket) => {
+      if (dueBucket === 'none' && ticket.due_at) return false;
+      if (dueBucket === 'almost' || dueBucket === 'overdue') {
+        if (!ticket.due_at) return false;
+        const remaining = new Date(ticket.due_at.replace(' ', 'T')).getTime() - Date.now();
+        if (dueBucket === 'overdue' && (ticket.status !== 'in_progress' || remaining >= 0)) return false;
+        if (dueBucket === 'almost' && (groupOf(ticket) !== 'open' || remaining < 0 || remaining > 86_400_000)) return false;
+      }
+      return true;
+    }), [tickets, dueBucket]);
+
   const sorted = useMemo(() => {
-    const list = tickets.filter((ticket) => {
-      if (!showCompleted) return ticket.status !== 'completed';
+    const list = filtered.filter((ticket) => {
+      if (status && ticket.status !== status) return false;
+      if (!showCompleted) return tab === 'all' || groupOf(ticket) === tab;
       if (ticket.status !== 'completed') return false;
       if (ratingFilter === '') return true;
       if (ratingFilter === 'unrated') return ticket.rating === null;
@@ -176,80 +163,108 @@ export default function TicketsPage() {
       const pr = PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority];
       return pr || b.created_at.localeCompare(a.created_at);
     });
-    if (scope === 'unassigned' && !hasFilters && pinnedTicketId !== null) {
-      const index = list.findIndex((ticket) => ticket.id === pinnedTicketId);
-      if (index > 0) list.unshift(...list.splice(index, 1));
-    }
     return list;
-  }, [tickets, showCompleted, ratingFilter, sort, scope, hasFilters, pinnedTicketId]);
+  }, [filtered, status, sort, tab, showCompleted, ratingFilter]);
 
   const savePoolRow = async (ticket: Ticket) => {
+    setPendingRow({id: ticket.id, action: 'save'});
     const edit = rowEdits[ticket.id] ?? {};
-    const dueAt = edit.dueChoice === 'none' ? null : edit.dueChoice && edit.dueChoice !== 'existing' ? new Date(Date.now() + Number(edit.dueChoice) * 86_400_000).toISOString().slice(0, 19).replace('T', ' ') : ticket.due_at ?? null;
+    const dueAt = edit.dueChoice === 'none' ? null : edit.dueChoice && edit.dueChoice !== 'existing' ? new Date(Date.now() + Number(edit.dueChoice) * 86_400_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace('T', ' ') : ticket.due_at ?? null;
     try {
-      if (edit.assigneeId && dueAt) await api.assignTicket(ticket.id, { assignee_id: edit.assigneeId, priority: ticket.priority, due_at: dueAt });
-      else if (edit.assigneeId) await api.editTicket(ticket.id, { assignee_id: edit.assigneeId, due_at: dueAt });
-      else await api.editTicket(ticket.id, { ...(edit.assigneeId === 0 ? { assignee_id: null } : {}), due_at: dueAt });
+      if (edit.assigneeId && dueAt) await withProgress(api.assignTicket(ticket.id, { assignee_id: edit.assigneeId, priority: ticket.priority, due_at: dueAt }));
+      else if (edit.assigneeId) await withProgress(api.editTicket(ticket.id, { assignee_id: edit.assigneeId, due_at: dueAt }));
+      else await withProgress(api.editTicket(ticket.id, { ...(edit.assigneeId === 0 ? { assignee_id: null } : {}), due_at: dueAt }));
       setRowEdits((all) => { const next = { ...all }; delete next[ticket.id]; return next; });
-      await reload(true);
+      await currentReload.current(true);
       toast('Ticket changes saved.');
     } catch (err) { toast(err instanceof Error ? err.message : 'Could not save ticket.', 'err'); }
+    finally { setPendingRow(null); }
   };
 
   const deletePoolRow = async (ticket: Ticket) => {
     if (!window.confirm(`Delete ${ticket.ticket_no}? This removes the ticket and its history.`)) return;
-    try { await api.deleteTicket(ticket.id); await reload(true); toast('Ticket deleted.'); }
+    setPendingRow({id: ticket.id, action: 'delete'});
+    try { await withProgress(api.deleteTicket(ticket.id)); await currentReload.current(true); toast('Ticket deleted.'); }
     catch (err) { toast(err instanceof Error ? err.message : 'Could not delete ticket.', 'err'); }
+    finally { setPendingRow(null); }
   };
 
   return (
     <>
       <div className="page-head">
         <div className="left">
-          <h1>
-            Ticket Pool
-            {scope === 'unassigned' && <span className="mock-flag">UNASSIGNED</span>}
-          </h1>
+          <h1>{scope ? 'Unassigned' : 'Ticket Pool'}</h1>
           <p>
             {isAdmin
               ? scope === 'unassigned'
-                ? 'Tickets without a responsible staff — assign them manually.'
-                : 'All reported community issues across every staff member.'
+                ? 'Pending reports that need manual assignment.'
+                : 'Review community issues, prioritise work and assign your team.'
               : `Tickets you are responsible for${user ? `, ${user.name}` : ''} — plus the public pool.`}
           </p>
         </div>
         <div className="actions">
-          <Dropdown
-            value={sort}
-            onChange={(v) => setSort(v as SortKey)}
-            ariaLabel="Sort tickets"
-            options={[
-              { value: 'priority', label: 'Sort: priority' },
-              { value: 'newest', label: 'Sort: newest' },
-              { value: 'due', label: 'Sort: due soonest' },
-            ]}
-          />
-          <button className="btn btn--ghost" onClick={() => void reload()} title="Refresh">
+          <button className="btn btn--ghost" disabled={loading} aria-busy={loading} onClick={() => void reload(false, true)} title="Refresh">
             <i className="fa-solid fa-rotate-right" aria-hidden="true" />
             Refresh
           </button>
         </div>
       </div>
 
-      <div className="card">
-        <nav className="subnav" aria-label="Ticket completion filter" style={{ marginBottom: 14 }}>
-          <button type="button" className={`subnav__btn${showCompleted ? '' : ' is-on'}`} aria-pressed={!showCompleted} onClick={() => selectCompletionTab(false)}>All except Completed</button>
-          <button type="button" className={`subnav__btn${showCompleted ? ' is-on' : ''}`} aria-pressed={showCompleted} onClick={() => selectCompletionTab(true)}>Completed</button>
-        </nav>
-        <div className="filterbar">
-          {showCompleted ? (
-            <Dropdown value={ratingFilter} onChange={setRatingFilter} ariaLabel="Filter by rating" options={RATING_OPTIONS} />
+      <div className="card queue">
+        {!scope && <nav className="queue-tabs" aria-label="Ticket groups">
+          {Object.entries({all:'All tickets', open:'Open', completed:'Completed', closed:'Closed'}).map(([key, label]) =>
+            <button key={key} aria-pressed={tab === key} onClick={() => update({tab:key, rating:'', status:''})}>
+              {label} ({tab === key ? sorted.length : filtered.filter(t => key === 'all' || groupOf(t) === key).length})
+            </button>)}
+        </nav>}
+        <div className="queue-tools">
+          <div className="search-wrap">
+            <i className="fa-solid fa-magnifying-glass" /><input aria-label="Search tickets"
+              type="text"
+              placeholder={
+                isAdmin
+                  ? 'Search by issue, ticket no., zone or assignee…'
+                  : 'Search ticket no / title / location / resident…'
+              }
+              value={search}
+              onChange={(e) => update({search: e.target.value})}
+            />
+            {search.length > 0 && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear search"
+                title="Clear search"
+                onClick={() => update({search: ''})}
+              >
+                <i className="fa-solid fa-xmark" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <button className="btn btn--ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <i className="fa-solid fa-filter" /> Filters {filterCount > 0 && `(${filterCount})`} <i className="fa-solid fa-angle-down" />
+          </button>
+          <Dropdown
+            value={sort}
+            onChange={(v) => update({sort: v})}
+            ariaLabel="Sort tickets"
+            options={[
+              { value: 'priority', label: 'Sort by priority' },
+              { value: 'newest', label: 'Newest first' },
+              { value: 'due', label: 'Due soonest' },
+            ]}
+          />
+
+        </div>
+        {expanded && <div className="filterbar">
+          {!scope && (showCompleted ? (
+            <Dropdown value={ratingFilter} onChange={v => update({rating: v})} ariaLabel="Filter by rating" options={RATING_OPTIONS} />
           ) : (
-            <Dropdown value={status} onChange={setStatus} ariaLabel="Filter by status" options={STATUS_OPTIONS.map((value) => ({ value, label: STATUS_LABEL[value] }))} />
-          )}
+            <Dropdown value={status} onChange={v => update({status: v, tab: 'all'})} ariaLabel="Filter by status" options={STATUS_OPTIONS.map((value) => ({ value, label: STATUS_LABEL[value] }))} />
+          ))}
           <Dropdown
             value={priority}
-            onChange={(v) => setPriority(v as Priority | '')}
+            onChange={(v) => update({priority: v})}
             ariaLabel="Filter by priority"
             options={[
               { value: '' as const, label: 'All priorities' },
@@ -258,12 +273,12 @@ export default function TicketsPage() {
               { value: 'low', label: 'low' },
             ]}
           />
-          <Dropdown value={dueBucket} onChange={(value) => setDueBucket(value as typeof dueBucket)} ariaLabel="Filter by due date" options={[{ value: '', label: 'All due dates' }, { value: 'none', label: 'No due' }, { value: 'almost', label: 'Almost due' }, { value: 'overdue', label: 'Overdue' }]} />
+          <Dropdown value={dueBucket} onChange={(value) => update({due: value})} ariaLabel="Filter by due date" options={[{ value: '', label: 'All due dates' }, { value: 'none', label: 'No due' }, { value: 'almost', label: 'Almost due' }, { value: 'overdue', label: 'Overdue' }]} />
           {isAdmin && (
             <>
               <Dropdown
                 value={category}
-                onChange={(v) => setCategory(v as number | '')}
+                onChange={(v) => update({category: v})}
                 ariaLabel="Filter by category"
                 options={[
                   { value: '' as const, label: 'All categories' },
@@ -272,7 +287,7 @@ export default function TicketsPage() {
               />
               <Dropdown
                 value={zone}
-                onChange={(v) => setZone(v as Zone | '')}
+                onChange={(v) => update({zone: v})}
                 ariaLabel="Filter by zone"
                 options={[
                   { value: '' as const, label: 'All zones' },
@@ -280,81 +295,55 @@ export default function TicketsPage() {
                   { value: 'B' as const, label: 'Zone B' },
                 ]}
               />
-              <Dropdown
+              {!scope && <Dropdown
                 value={assignee}
-                onChange={(v) => setAssignee(v as number | '')}
+                onChange={(v) => update({assignee: v})}
                 ariaLabel="Filter by staff"
                 options={[
                   { value: '' as const, label: 'All staff' },
                   ...staff.map((s) => ({ value: s.id, label: s.name })),
                 ]}
-              />
+              />}
             </>
           )}
           <button className="btn btn--ghost clear-filters" type="button" onClick={clearFilters}>Clear All Filters</button>
-          <div className="search-wrap">
-            <input
-              type="text"
-              placeholder={
-                isAdmin
-                  ? 'Search ticket no / title / resident / category / zone / staff…'
-                  : 'Search ticket no / title / location / resident…'
-              }
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search.length > 0 && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Clear search"
-                title="Clear search"
-                onClick={() => setSearch('')}
-              >
-                <i className="fa-solid fa-xmark" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
+        </div>}
 
         {error && <div className="err-box">{error}</div>}
         {loading && sorted.length === 0 ? (
-          <div className="spinner">Loading tickets…</div>
+          <div className="spinner" role="status">Loading tickets…</div>
         ) : sorted.length === 0 ? (
-          <div className="empty">No tickets match the current filters.</div>
+          <div className="empty">No matching tickets.
+            {(filterCount > 0 || search) && <button className="btn btn--ghost" onClick={clearFilters}>Clear filters</button>}
+          </div>
         ) : (
           <div className="table-wrap">
-            <table className={showCompleted ? 'tbl ticket-pool--completed' : 'tbl'}>
+            <table className="tbl queue-table">
               <thead>
                 <tr>
-                  <th>Ticket No</th>
                   <th>Issue</th>
-                  <th>Category</th>
+
                   <th>Zone</th>
                   <th>Status</th>
                   <th>Priority</th>
                   <th>Assignee</th>
                   <th>Due</th>
-                  <th>Reported Time</th>
+
                   {showCompleted && <th>Resident rating</th>}
-                  {scope === 'unassigned' && isAdmin && <th>Actions</th>}
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody key={tab}>
                 {sorted.map((t) => (
-                  <tr key={t.id} className={scope === 'unassigned' && !hasFilters && pinnedTicketId === t.id ? 'ticket-row-pinned' : undefined} onClick={() => { if (scope === 'unassigned' && !hasFilters) { setPinnedTicketId(t.id); filterStorage.setItem('myhanns_last_unassigned_ticket', String(t.id)); } navigate(`/tickets/${t.id}`); }}>
-                    <td className="mono">
-                      {t.ticket_no}
-                      {t.is_demo && <span className="badge badge--demo">DEMO</span>}
+                  <Fragment key={t.id}>
+                  <tr onClick={() => navigate(`/tickets/${t.id}`, {state:{from:'/tickets?' + params.toString()}})}>
+                    <td className="issue-cell">
+                      <button className="issue-link" title={t.location_desc}>
+                        {t.admin_attention && <i className="fa-solid fa-triangle-exclamation" aria-label="Admin attention required" />} {t.title}
+                      </button>
+                      <small title={`Reported ${t.created_at}`}>{t.ticket_no} · {t.category_name}</small>
                     </td>
-                    <td className="ticket-issue">
-                      <div className={`strong${t.admin_attention ? ' is-alert' : ''}`}>{t.admin_attention && <i className="fa-solid fa-triangle-exclamation" aria-label="Admin attention required" />} {t.title}</div>
-                      <div style={{ color: 'var(--ink-soft)', fontSize: 12.5 }}>{t.location_desc}</div>
-                    </td>
-                    <td>{t.category_name}</td>
-                    <td>
-                      <span className="zone-tag">Zone {t.zone}</span>
-                    </td>
+                    <td>Zone {t.zone}<small className="place" title={t.location_desc}>{t.location_desc}</small></td>
                     <td>
                       {t.acceptance_status === 'awaiting_acceptance' ? <span className="badge badge--completed">Awaiting Acceptance</span> : <StatusBadge status={t.status} />}
                     </td>
@@ -366,14 +355,13 @@ export default function TicketsPage() {
                         <Dropdown value={rowEdits[t.id]?.assigneeId ?? t.assignee_id ?? 0} onChange={(id) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], assigneeId: id } }))} ariaLabel={`Assignee for ${t.ticket_no}`} options={[{ value: 0, label: 'None' }, ...staff.filter((member) => member.role === 'staff' && member.duty_status === 'on_duty').map((member) => ({ value: member.id, label: member.name }))]} />
                       ) : t.is_public && !t.assignee_id ? (
                         <span className="badge badge--demo">public pool</span>
-                      ) : t.offered_staff_ids?.length ? (
+                      ) : !t.assignee_id && t.offered_staff_ids?.length ? (
                         <span className="badge badge--accepted">{user?.role === 'staff' && t.offered_staff_ids.includes(user.id) ? 'Offered to you' : `Offered · ${t.offered_staff_ids.length} staff`}</span>
                       ) : (
-                        t.assignee_name ? t.assignee_name : <i className="none-value">None</i>
+                        t.assignee_name ? <span className="person"><b>{t.assignee_name.split(' ').map(n => n[0]).join('').slice(0,2)}</b>{t.assignee_name}</span> : <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
                       )}
                     </td>
-                    <td className={`mono ticket-time${t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? dueLabel(t) : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <i className={!t.due_at ? 'none-value' : undefined}>{dueLabel(t) === '—' ? 'None' : dueLabel(t)}</i>}</td>
-                    <td className="mono ticket-time">{t.created_at}</td>
+                    <td className={`mono ticket-time${t.status === 'in_progress' && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <span title={t.due_at ?? ''}>{t.due_at ? new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) : '—'}</span>}</td>
                     {showCompleted && (
                       <td className="ticket-rating">
                         {t.rating ? (
@@ -388,8 +376,21 @@ export default function TicketsPage() {
                         )}
                       </td>
                     )}
-                    {scope === 'unassigned' && isAdmin && <td onClick={(event) => event.stopPropagation()}>{rowEdits[t.id] ? <><button className="btn btn--sm btn--primary" onClick={() => void savePoolRow(t)}>Save</button> <button className="btn btn--sm btn--danger" onClick={() => void deletePoolRow(t)}>Delete</button></> : <span className="none-value">—</span>}</td>}
+                    <td className="row-actions"><i className="fa-solid fa-chevron-right" /></td>
                   </tr>
+                  {scope && isAdmin && rowEdits[t.id] && (
+                    <tr className="queue-edit">
+                      <td colSpan={7}>
+                        <div className="table-actions">
+                          <span>Unsaved changes</span>
+                          <button className="btn btn--sm btn--primary" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'save'} onClick={() => void savePoolRow(t)}>Save</button>
+                          <button className="btn btn--sm" disabled={!!pendingRow} onClick={() => setRowEdits(all => {const next = {...all}; delete next[t.id]; return next;})}>Cancel</button>
+                          <button className="btn btn--sm btn--danger" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'delete'} onClick={() => void deletePoolRow(t)}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

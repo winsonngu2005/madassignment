@@ -7,6 +7,8 @@ String status(Data t) => reviewing(t)
     ? 'Review repair'
     : t['status'].toString().replaceAll('_', ' ');
 
+enum _AccountAction { edit, signOut }
+
 class Home extends StatefulWidget {
   final ResidentApi api;
   final Data user;
@@ -23,7 +25,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   String? operation;
   void select(int next) {
     FocusScope.of(context).unfocus();
-    if (next == 5) previousTab = tab;
+    if (next == 4) previousTab = tab;
     setState(() => tab = next);
   }
 
@@ -544,6 +546,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
 
   List<Widget> forum() => [
     FilledButton.icon(
+      style: largeAction,
       onPressed: compose,
       icon: const Icon(Icons.edit_outlined),
       label: const Text('New discussion'),
@@ -560,10 +563,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    "${p['name']} · ${p['topic']}",
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
+                  Text("${p['name']} · ${p['topic']}", style: actionText),
                   Text(localTime(p['created_at']), style: secondary),
                 ],
               ),
@@ -571,11 +571,14 @@ class _Home extends State<Home> with LiveUpdates<Home> {
           ],
         ),
         heading(p['title']),
-        Text(p['body'], style: const TextStyle(fontSize: 16, height: 1.5)),
+        Text(p['body'], style: const TextStyle(fontSize: 17, height: 1.5)),
         const Divider(),
         Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             TextButton.icon(
+              style: forumAction,
               onPressed: busy
                   ? null
                   : () => mutate("/forum/${p['id']}/like", {}),
@@ -585,19 +588,24 @@ class _Home extends State<Home> with LiveUpdates<Home> {
               label: Text("${p['likes']}"),
             ),
             TextButton.icon(
+              style: forumAction,
               onPressed: busy ? null : () => reply(p),
-              icon: const Icon(Icons.chat_bubble_outline, size: 19),
+              icon: const Icon(Icons.chat_bubble_outline, size: 22),
               label: const Text('Reply'),
             ),
             moderation(p),
           ],
         ),
+        const SizedBox(height: 8),
         for (final reply
             in posts.where((x) => x['parent'] == p['id']).toList().reversed)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(reply['name']),
-            subtitle: Text(reply['body']),
+            title: Text(reply['name'], style: actionText),
+            subtitle: Text(
+              reply['body'],
+              style: secondary.copyWith(fontSize: 16),
+            ),
             trailing: moderation(reply),
           ),
       ]),
@@ -606,6 +614,12 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     final own = p['author'] == user['id'];
     final label = own ? 'Remove' : 'Flag';
     return TextButton(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(64, 52),
+        textStyle: actionText,
+        foregroundColor: own ? danger : muted,
+        backgroundColor: canvas,
+      ),
       onPressed: busy
           ? null
           : () async {
@@ -641,69 +655,112 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     );
   }
 
-  List<Widget> profile() => [
-    panel([
-      Row(
-        children: [
-          symbol(Icons.person_outline),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(user['name'], style: titleStyle),
-                Text(user['email'], style: secondary),
-              ],
-            ),
+  Future<void> editProfile() async {
+    final updated = await Navigator.push<Data>(
+      context,
+      MaterialPageRoute(builder: (_) => _EditProfile(api, user)),
+    );
+    if (!mounted || updated == null) return;
+    setState(() => user = updated);
+    message(context, 'Profile updated');
+    await refresh();
+  }
+
+  Future<void> signOut() async {
+    setState(() {
+      busy = true;
+      operation = 'Signing out…';
+    });
+    try {
+      await foreground(context, api.call('/auth/logout', data: {}));
+    } catch (e) {
+      if (mounted) {
+        message(
+          context,
+          'Signed out locally. The server session may remain active.',
+          warning: true,
+        );
+      }
+    }
+    if (mounted) await widget.clear();
+  }
+
+  Widget profileMenu() => PopupMenuButton<_AccountAction>(
+    enabled: !busy,
+    tooltip: 'Profile',
+    position: PopupMenuPosition.under,
+    offset: const Offset(-8, 6),
+    elevation: 0,
+    shadowColor: Colors.transparent,
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: cardShape,
+    constraints: const BoxConstraints.tightFor(width: 288),
+    popUpAnimationStyle: reduced(context) ? AnimationStyle.noAnimation : null,
+    onSelected: (action) {
+      if (action == _AccountAction.edit) {
+        editProfile();
+      } else {
+        signOut();
+      }
+    },
+    itemBuilder: (_) => [
+      PopupMenuItem(
+        enabled: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              _avatar(user['name']),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      user['name'],
+                      style: titleStyle.copyWith(fontSize: 18),
+                    ),
+                    Text(user['email'], style: secondary),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
-    ]),
-    Card(
-      child: ListTile(
-        leading: const Icon(Icons.edit_outlined, color: blue),
-        title: const Text('Edit profile'),
-        subtitle: const Text('Personal details, inbox and password'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: busy
-            ? null
-            : () async {
-                final updated = await Navigator.push<Data>(
-                  context,
-                  MaterialPageRoute(builder: (_) => _EditProfile(api, user)),
-                );
-                if (!mounted || updated == null) return;
-                setState(() => user = updated);
-                message(context, 'Profile updated');
-                await refresh();
-              },
-      ),
+      const PopupMenuDivider(),
+      for (final action in _AccountAction.values)
+        PopupMenuItem(
+          value: action,
+          height: 56,
+          child: Row(
+            children: [
+              Icon(
+                action == _AccountAction.edit
+                    ? Icons.edit_outlined
+                    : Icons.logout_rounded,
+                color: action == _AccountAction.edit ? blue : danger,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  action == _AccountAction.edit ? 'Edit profile' : 'Sign out',
+                  style: actionText.copyWith(
+                    color: action == _AccountAction.edit ? ink : danger,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 16, 8),
+      child: _avatar(user['name']),
     ),
-    TextButton(
-      style: TextButton.styleFrom(foregroundColor: danger),
-      onPressed: busy
-          ? null
-          : () async {
-              setState(() {
-                busy = true;
-                operation = 'Signing out…';
-              });
-              try {
-                await foreground(context, api.call('/auth/logout', data: {}));
-              } catch (e) {
-                if (mounted) {
-                  message(
-                    context,
-                    'Signed out locally. The server session may remain active.',
-                    warning: true,
-                  );
-                }
-              }
-              if (mounted) await widget.clear();
-            },
-      child: const Text('Sign out'),
-    ),
-  ];
+  );
+
   List<Widget> inbox() => [
     if (alerts.isEmpty) emptyView(Icons.inbox_outlined, 'Your inbox is empty.'),
     for (final a in alerts)
@@ -742,27 +799,20 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     return working(
       operation,
       PopScope(
-        canPop: tab != 5,
+        canPop: tab != 4,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && tab == 5 && !busy) select(previousTab);
+          if (!didPop && tab == 4 && !busy) select(previousTab);
         },
         child: Scaffold(
           appBar: AppBar(
-            leading: tab == 5
+            leading: tab == 4
                 ? BackButton(onPressed: () => select(previousTab))
                 : Padding(padding: const EdgeInsets.all(10), child: mark(36)),
             title: Text(
-              [
-                'MyHanns',
-                'My reports',
-                'Report',
-                'Forum',
-                'Profile',
-                'Inbox',
-              ][tab],
+              ['MyHanns', 'My reports', 'Report', 'Forum', 'Inbox'][tab],
             ),
             actions: [
-              if (tab != 5)
+              if (tab != 4)
                 IconButton(
                   tooltip: 'Inbox',
                   icon: Badge.count(
@@ -771,8 +821,9 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                     backgroundColor: danger,
                     child: const Icon(Icons.notifications_none),
                   ),
-                  onPressed: () => select(5),
+                  onPressed: () => select(4),
                 ),
+              profileMenu(),
             ],
           ),
           body: Arrival(
@@ -787,12 +838,11 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                       padding: const EdgeInsets.all(16),
                       children: [
                         if (error.isNotEmpty) problem(error, retry: refresh),
-                        if (error.isEmpty || catalogue.isNotEmpty || tab == 4)
+                        if (error.isEmpty || catalogue.isNotEmpty)
                           ...switch (tab) {
                             1 => reports(),
                             3 => forum(),
-                            4 => profile(),
-                            5 => inbox(),
+                            4 => inbox(),
                             _ => home(),
                           },
                       ],
@@ -804,7 +854,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
               border: Border(top: BorderSide(color: line)),
             ),
             child: NavigationBar(
-              selectedIndex: tab == 5 ? previousTab : tab,
+              selectedIndex: tab == 4 ? previousTab : tab,
               onDestinationSelected: (i) {
                 if (i == 2) {
                   report();
@@ -828,10 +878,6 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                 NavigationDestination(
                   icon: Icon(Icons.forum_outlined),
                   label: 'Forum',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline),
-                  label: 'Profile',
                 ),
               ],
             ),

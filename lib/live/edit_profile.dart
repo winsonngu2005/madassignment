@@ -89,7 +89,7 @@ class _EditProfileState extends State<_EditProfile> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Receive inbox updates'),
+                  title: const Text('Receive inbox updates', style: actionText),
                   value: enabled,
                   onChanged: (v) => setState(() => enabled = v),
                 ),
@@ -104,7 +104,7 @@ class _EditProfileState extends State<_EditProfile> {
                       current = password = '';
                     }
                   },
-                  title: const Text('Change password'),
+                  title: const Text('Change password', style: actionText),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
                   children: [
                     field('Current password', (v) => current = v, secret: true),
@@ -114,6 +114,7 @@ class _EditProfileState extends State<_EditProfile> {
               ),
               if (error.isNotEmpty) problem(error),
               FilledButton(
+                style: largeAction,
                 onPressed: saving ? null : save,
                 child: const Text('Save profile'),
               ),

@@ -347,7 +347,9 @@ void main() {
     expect(find.text('Discussion posted'), findsOneWidget);
     await shot('toast', settle: false);
     await tester.pumpAndSettle();
-    await tap('Profile');
+    expect(find.text('Profile'), findsNothing);
+    await tester.tap(find.byTooltip('Profile'));
+    await tester.pumpAndSettle();
     await shot('profile');
     expect(find.text('Save profile'), findsNothing);
     await tap('Edit profile');
@@ -359,7 +361,12 @@ void main() {
     await tap('Change password');
     await tester.enterText(find.byType(TextFormField).first, 'New name');
     await tap('Save profile');
+    expect(find.text('New discussion'), findsOneWidget);
+    await tester.tap(find.byTooltip('Profile'));
+    await tester.pumpAndSettle();
     expect(find.text('New name'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(profilePatch, {'name': 'New name', 'phone': '', 'alerts': true});
     await tester.tap(find.byTooltip('Inbox'));
     await shot('inbox');

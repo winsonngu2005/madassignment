@@ -70,7 +70,7 @@ class _ReplySheetState extends State<_ReplySheet> {
                 data['name'],
                 style: secondary.copyWith(
                   fontWeight: FontWeight.w600,
-                  fontSize: 13,
+                  fontSize: 15,
                 ),
               ),
               if (author)
@@ -83,7 +83,7 @@ class _ReplySheetState extends State<_ReplySheet> {
                 ),
               Text(
                 data['body'],
-                style: const TextStyle(fontSize: 15, height: 1.4),
+                style: const TextStyle(fontSize: 16, height: 1.4),
               ),
               const SizedBox(height: 4),
               Text(
@@ -219,6 +219,7 @@ class _ReplySheetState extends State<_ReplySheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
+                          style: const TextStyle(fontSize: 17),
                           controller: text,
                           autofocus: true,
                           readOnly: sending,
@@ -251,6 +252,9 @@ class _ReplySheetState extends State<_ReplySheet> {
                       ),
                       const SizedBox(width: 6),
                       IconButton.filled(
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                        ),
                         tooltip: 'Send reply',
                         onPressed: sending || text.text.trim().isEmpty
                             ? null

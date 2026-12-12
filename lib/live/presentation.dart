@@ -282,6 +282,24 @@ Widget statusTag(Data t) {
   );
 }
 
+const actionText = TextStyle(
+  fontFamily: 'Roboto',
+  fontSize: 17,
+  fontWeight: FontWeight.w600,
+);
+final largeAction = FilledButton.styleFrom(
+  minimumSize: const Size(72, 58),
+  textStyle: actionText,
+  iconSize: 24,
+);
+final forumAction = TextButton.styleFrom(
+  minimumSize: const Size(60, 52),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+  iconSize: 23,
+  textStyle: actionText,
+  backgroundColor: tint,
+);
+
 Widget mark(double size) => ClipOval(
   child: Image.asset(
     brand,

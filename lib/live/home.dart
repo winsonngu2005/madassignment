@@ -19,7 +19,14 @@ class Home extends StatefulWidget {
 class _Home extends State<Home> with LiveUpdates<Home> {
   ResidentApi get api => widget.api;
   late Data user = widget.user;
-  int tab = 0;
+  int tab = 0, previousTab = 0;
+  String? operation;
+  void select(int next) {
+    FocusScope.of(context).unfocus();
+    if (next == 5) previousTab = tab;
+    setState(() => tab = next);
+  }
+
   bool loading = true, busy = false;
   String search = '', filter = 'All', error = '';
   List<Data> tickets = [], news = [], posts = [], alerts = [];
@@ -90,7 +97,9 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       context,
       MaterialPageRoute(builder: (_) => Report(api, catalogue, user['id'])),
     );
-    if (mounted && id != null) await open(id);
+    if (mounted && id != null) {
+      await open(id);
+    }
   }
 
   Future<void> mutate(String path, Data data, {String method = 'POST'}) async {
@@ -115,78 +124,150 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   }
 
   Widget row(Data t) => Card(
-    color: Colors.white,
-    elevation: 0,
-    margin: const EdgeInsets.only(bottom: 10),
-    child: ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    child: InkWell(
       onTap: () => open(t['id']),
-      leading: Icon(
-        reviewing(t) ? Icons.fact_check_outlined : Icons.receipt_long_outlined,
-        color: blue,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  t['ticket_no'],
+                  style: secondary.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                statusTag(t),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    t['title'],
+                    style: titleStyle.copyWith(fontSize: 17),
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: muted),
+              ],
+            ),
+            infoLine(
+              Icons.place_outlined,
+              "Zone ${t['zone']} · ${t['location_desc'] ?? t['category_name']}",
+            ),
+            if (t['due_at'] != null && active(t))
+              infoLine(Icons.schedule, "Due ${localTime(t['due_at'])}"),
+          ],
+        ),
       ),
-      title: Text(
-        t['title'],
-        style: const TextStyle(fontWeight: FontWeight.bold),
-      ),
-      subtitle: Text("${t['ticket_no']}\n${status(t)} · Zone ${t['zone']}"),
-      trailing: const Icon(Icons.chevron_right),
     ),
   );
   List<Widget> home() => [
-    panel([
-      const Text(
-        'RESIDENT SERVICES',
-        style: TextStyle(
-          color: Colors.white70,
-          letterSpacing: 1.6,
-          fontSize: 12,
+    Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [navy, Color(0xff1f3270)],
         ),
       ),
-      const SizedBox(height: 6),
-      Text(
-        "Hello, ${user['name']}",
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 26,
-          fontWeight: FontWeight.bold,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.apartment_rounded,
+                color: Color(0xffa9c6ff),
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Resident services',
+                  style: secondary.copyWith(
+                    color: const Color(0xffc3d7ff),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            "Hello, ${user['name']}",
+            style: titleStyle.copyWith(fontSize: 26, color: Colors.white),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: report,
+            icon: const Icon(Icons.add),
+            label: const Text('Report an issue'),
+          ),
+        ],
       ),
-      const SizedBox(height: 16),
-      FilledButton.icon(
-        onPressed: report,
-        icon: const Icon(Icons.add),
-        label: const Text('Report an issue'),
-      ),
-    ], color: navy),
+    ),
     if (tickets.any(reviewing)) heading('Ready for your review'),
     ...tickets.where(reviewing).map(row),
     Row(
       children: [
         Expanded(child: heading('Active reports')),
         TextButton(
-          onPressed: () => setState(() {
-            tab = 1;
+          onPressed: () {
             filter = 'Active';
             search = '';
-          }),
+            select(1);
+          },
           child: Text('View all (${tickets.where(active).length})'),
         ),
       ],
     ),
     if (!tickets.any(active))
-      panel([const Text('No active reports. Your updates will appear here.')]),
+      emptyView(
+        Icons.task_alt,
+        'No active reports. Your updates will appear here.',
+      ),
     ...tickets.where(active).take(3).map(row),
     heading('Community notices'),
-    if (news.isEmpty) const Text('No current notices.'),
+    if (news.isEmpty) emptyView(Icons.campaign_outlined, 'No current notices.'),
     for (final n in news)
       panel([
-        Text(n['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-        Text(localTime(n['created_at'])),
-        const SizedBox(height: 8),
-        SelectableText(n['body']),
+        Row(
+          children: [
+            symbol(Icons.campaign_outlined),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(n['title'], style: titleStyle.copyWith(fontSize: 16)),
+                  Text(
+                    localTime(n['created_at']),
+                    style: secondary.copyWith(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SelectableText(
+          n['body'],
+          style: const TextStyle(fontSize: 15, height: 1.45),
+        ),
       ]),
   ];
+  int searchKey = 0;
   List<Widget> reports() {
     final filtered = tickets.where(
       (t) =>
@@ -202,24 +283,66 @@ class _Home extends State<Home> with LiveUpdates<Home> {
           },
     );
     return [
-      field(
-        'Search title or number',
-        (v) => setState(() => search = v),
-        initial: search,
+      KeyedSubtree(
+        key: ValueKey(searchKey),
+        child: field(
+          'Search title or number',
+          (v) => setState(() => search = v),
+          initial: search,
+          icon: Icons.search,
+          suffix: search.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Clear search',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    setState(() {
+                      search = '';
+                      searchKey++;
+                    });
+                  },
+                ),
+        ),
       ),
-      Wrap(
-        spacing: 6,
-        children: [
-          for (final f in ['All', 'Active', 'Review', 'Completed', 'Closed'])
-            ChoiceChip(
-              label: Text(f),
-              selected: filter == f,
-              onSelected: (_) => setState(() => filter = f),
-            ),
-        ],
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final f in ['All', 'Active', 'Review', 'Completed', 'Closed'])
+              Padding(
+                padding: const EdgeInsets.only(right: 5),
+                child: ChoiceChip(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 7,
+                  ),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  showCheckmark: false,
+                  label: Text(f),
+                  selected: filter == f,
+                  onSelected: (_) => setState(() => filter = f),
+                ),
+              ),
+          ],
+        ),
       ),
-      const SizedBox(height: 16),
-      if (filtered.isEmpty) const Text('No reports match this view.'),
+      const SizedBox(height: 14),
+      if (filtered.isEmpty)
+        emptyView(
+          Icons.search_off,
+          'No reports match this view.',
+          action: filter != 'All' || search.isNotEmpty
+              ? TextButton(
+                  onPressed: () => setState(() {
+                    filter = 'All';
+                    search = '';
+                    searchKey++;
+                  }),
+                  child: const Text('Reset filters'),
+                )
+              : null,
+        ),
       ...filtered.map(row),
     ];
   }
@@ -414,16 +537,25 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     ),
   ];
   List<Widget> inbox() => [
-    if (alerts.isEmpty) const Text('Your inbox is empty.'),
+    if (alerts.isEmpty) emptyView(Icons.inbox_outlined, 'Your inbox is empty.'),
     for (final a in alerts)
       Card(
         child: ListTile(
-          leading: Icon(
-            a['seen'] == 1 ? Icons.drafts_outlined : Icons.markunread,
-            color: blue,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 6,
           ),
-          title: Text(a['message']),
-          subtitle: Text(localTime(a['created_at'])),
+          leading: symbol(
+            a['seen'] == 1 ? Icons.drafts_outlined : Icons.markunread,
+            color: a['seen'] == 1 ? muted : blue,
+          ),
+          title: Text(
+            a['message'],
+            style: TextStyle(
+              fontWeight: a['seen'] == 1 ? FontWeight.normal : FontWeight.bold,
+            ),
+          ),
+          subtitle: Text(localTime(a['created_at']), style: secondary),
           onTap: () async {
             await mutate("/notifications/${a['id']}", {}, method: 'PATCH');
             if (!mounted) return;
@@ -439,88 +571,104 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   @override
   Widget build(BuildContext context) {
     final count = alerts.where((a) => a['seen'] == 0).length;
-    return Scaffold(
-      appBar: AppBar(
-        leading: tab == 5
-            ? BackButton(onPressed: () => setState(() => tab = 0))
-            : Padding(
-                padding: const EdgeInsets.all(10),
-                child: Image.asset(brand),
-              ),
-        title: Text(
-          ['MyHanns', 'My reports', 'Report', 'Forum', 'Profile', 'Inbox'][tab],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Inbox',
-            icon: Badge.count(
-              count: count,
-              isLabelVisible: count > 0,
-              backgroundColor: Colors.red,
-              child: const Icon(Icons.notifications_none),
-            ),
-            onPressed: () => setState(() => tab = 5),
-          ),
-        ],
-      ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: refresh,
-              child: ListView(
-                key: PageStorageKey(tab),
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (error.isNotEmpty)
-                    panel([
-                      Text(error),
-                      TextButton(
-                        onPressed: refresh,
-                        child: const Text('Retry'),
-                      ),
-                    ]),
-                  if (busy) const LinearProgressIndicator(),
-                  if (error.isEmpty || catalogue.isNotEmpty || tab == 4)
-                    ...switch (tab) {
-                      1 => reports(),
-                      3 => forum(),
-                      4 => profile(),
-                      5 => inbox(),
-                      _ => home(),
-                    },
-                ],
-              ),
-            ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab == 5 ? 0 : tab,
-        onDestinationSelected: (i) {
-          if (i == 2) {
-            report();
-            return;
-          }
-          setState(() => tab = i);
-          refresh();
+    return working(
+      operation,
+      PopScope(
+        canPop: tab != 5,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && tab == 5 && !busy) select(previousTab);
         },
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            label: 'My reports',
+        child: Scaffold(
+          appBar: AppBar(
+            leading: tab == 5
+                ? BackButton(onPressed: () => select(previousTab))
+                : Padding(padding: const EdgeInsets.all(10), child: mark(36)),
+            title: Text(
+              [
+                'MyHanns',
+                'My reports',
+                'Report',
+                'Forum',
+                'Profile',
+                'Inbox',
+              ][tab],
+            ),
+            actions: [
+              if (tab != 5)
+                IconButton(
+                  tooltip: 'Inbox',
+                  icon: Badge.count(
+                    count: count,
+                    isLabelVisible: count > 0,
+                    backgroundColor: danger,
+                    child: const Icon(Icons.notifications_none),
+                  ),
+                  onPressed: () => select(5),
+                ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.add_circle, size: 36, color: blue),
-            label: 'Report',
+          body: Arrival(
+            key: ValueKey(tab),
+            child: loading
+                ? const BrandLoader('Loading your community…')
+                : RefreshIndicator(
+                    onRefresh: refresh,
+                    child: ListView(
+                      key: PageStorageKey(tab),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (error.isNotEmpty) problem(error, retry: refresh),
+                        if (error.isEmpty || catalogue.isNotEmpty || tab == 4)
+                          ...switch (tab) {
+                            1 => reports(),
+                            3 => forum(),
+                            4 => profile(),
+                            5 => inbox(),
+                            _ => home(),
+                          },
+                      ],
+                    ),
+                  ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.forum_outlined),
-            label: 'Forum',
+          bottomNavigationBar: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: line)),
+            ),
+            child: NavigationBar(
+              selectedIndex: tab == 5 ? previousTab : tab,
+              onDestinationSelected: (i) {
+                if (i == 2) {
+                  report();
+                  return;
+                }
+                select(i);
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.receipt_long_outlined),
+                  label: 'My reports',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.add_circle, size: 36, color: blue),
+                  label: 'Report',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.forum_outlined),
+                  label: 'Forum',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  label: 'Profile',
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            label: 'Profile',
-          ),
-        ],
+        ),
       ),
     );
   }

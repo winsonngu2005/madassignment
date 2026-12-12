@@ -12,7 +12,10 @@ export default function AdminLayout() {
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
+  const [sidebarPinned, setSidebarPinned] = useState(false);
+  const [sidebarHovered, setSidebarHovered] = useState(false);
+  const sidebarExpanded = sidebarPinned || sidebarHovered;
+  const isUnassignedRoute = new URLSearchParams(location.search).get('scope') === 'unassigned';
   const [unassigned, setUnassigned] = useState(0);
   const [pendingRequests, setPendingRequests] = useState(0);
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>(user?.duty_status ?? 'on_duty');
@@ -73,9 +76,26 @@ export default function AdminLayout() {
 
   return (
     <div className={`shell${sandbox ? ' sandbox-mode' : ''}`}>
-      <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
+      <aside
+        className={`sidebar${sidebarExpanded ? '' : ' is-collapsed'}`}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'mouse' && window.matchMedia('(min-width: 701px)').matches) {
+            setSidebarHovered(true);
+          }
+        }}
+        onPointerLeave={() => setSidebarHovered(false)}
+      >
         <div className="sidebar__body">
-          <button className="sidebar__toggle" onClick={() => setCollapsed((c) => !c)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><i className="fa-solid fa-bars" aria-hidden="true" /></button>
+          <button
+            type="button"
+            className="sidebar__toggle"
+            onClick={() => setSidebarPinned((pinned) => !pinned)}
+            aria-label="Keep sidebar open"
+            aria-pressed={sidebarPinned}
+            title={sidebarPinned ? 'Return sidebar to automatic mode' : 'Keep sidebar open'}
+          >
+            <i className="fa-solid fa-bars" aria-hidden="true" />
+          </button>
           <div className="sidebar__brand">
             <span className="brand-logo-wrap"><img className="brand-logo" src="images/logo.png" alt="" /></span>
             <span className="brand-label">
@@ -94,7 +114,7 @@ export default function AdminLayout() {
             <NavLink to="/statistics" className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`} title={isAdmin ? 'Dashboard' : 'Statistics'}><i className="fa-solid fa-chart-simple" aria-hidden="true" /><span className="label">{isAdmin ? 'Dashboard' : 'Statistics'}</span></NavLink>
             <NavLink
               to="/tickets"
-              className={({ isActive }) => `sidebar__link${isActive && location.search !== '?scope=unassigned' ? ' is-active' : ''}`}
+              className={({ isActive }) => `sidebar__link${isActive && !isUnassignedRoute ? ' is-active' : ''}`}
               title="Ticket Pool"
             >
               <i className="fa-regular fa-rectangle-list" aria-hidden="true" />
@@ -104,7 +124,8 @@ export default function AdminLayout() {
             {isAdmin && (
               <NavLink
                 to="/tickets?scope=unassigned"
-                className={({ isActive }) => `sidebar__link${isActive && location.search === '?scope=unassigned' ? ' is-active' : ''}`}
+                className={({ isActive }) => `sidebar__link${isActive && isUnassignedRoute ? ' is-active' : ''}`}
+                aria-label={`Unassigned, ${unassigned} tickets`}
                 title="Unassigned tasks"
               >
                 <i className="fa-solid fa-user-slash" aria-hidden="true" />
@@ -129,6 +150,7 @@ export default function AdminLayout() {
                 <NavLink
                   to="/requests"
                   className={({ isActive }) => `sidebar__link${isActive ? ' is-active' : ''}`}
+                  aria-label="Requests"
                   title="Staff requests"
                 >
                   <i className="fa-regular fa-bell" aria-hidden="true" />
@@ -149,7 +171,7 @@ export default function AdminLayout() {
               <i className="fa-solid fa-circle-user" aria-hidden="true" />
               <span className="who__name">{user?.name}</span>
             </div>
-            {isAdmin && <button className="btn btn--sm sidebar-action" onClick={() => toggleSandbox(!sandbox)}><i className="fa-solid fa-flask"/><span className="label">{sandbox ? 'Exit Sandbox' : 'Sandbox Mode'}</span></button>}
+            {isAdmin && <button className="btn btn--sm sidebar-action" aria-label={sandbox ? 'Exit Sandbox' : 'Sandbox Mode'} onClick={() => toggleSandbox(!sandbox)}><i className="fa-solid fa-flask" aria-hidden="true" /><span className="label">{sandbox ? 'Exit Sandbox' : 'Sandbox Mode'}</span></button>}
             <button className={`duty-switch sidebar-action${dutyStatus === 'on_duty' ? ' is-on' : ''}`} disabled={sandbox} onClick={() => void toggleDuty()} title="Change duty availability">
               <i className="fa-solid fa-rotate" aria-hidden="true" />
               <span className="label">{dutyStatus === 'on_duty' ? 'On Duty' : 'Off Duty'}</span>

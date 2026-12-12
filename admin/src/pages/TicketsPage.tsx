@@ -1,46 +1,61 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
 import Dropdown from '../components/Dropdown';
+import type { DropdownOption } from '../components/Dropdown';
 import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
 import { useAuth } from '../auth';
 import type { Category, Priority, Ticket, TicketStatus, User, Zone } from '../models';
 import { dueLabel, toast } from '../util';
 
-const STATUS_OPTIONS: (TicketStatus | '')[] = [
+type StatusFilter = Exclude<TicketStatus, 'completed'> | '';
+type RatingFilter = '' | 'unrated' | 1 | 2 | 3 | 4 | 5;
+
+const STATUS_OPTIONS: StatusFilter[] = [
   '',
   'pending',
   'accepted',
   'in_progress',
-  'completed',
   'rejected',
   'cancelled',
+];
+
+const RATING_OPTIONS: DropdownOption<RatingFilter>[] = [
+  { value: '', label: 'All ratings' },
+  { value: 5, label: '5 stars' },
+  { value: 4, label: '4 stars' },
+  { value: 3, label: '3 stars' },
+  { value: 2, label: '2 stars' },
+  { value: 1, label: '1 star' },
+  { value: 'unrated', label: 'Unrated' },
 ];
 
 type SortKey = 'priority' | 'newest' | 'due';
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
-const STATUS_LABEL: Record<TicketStatus, string> = { pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled' };
+const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
   const { api, sandbox } = useWorkspace();
   const filterStorage = sandbox ? sessionStorage : localStorage;
   const navigate = useNavigate();
   const { isAdmin, user } = useAuth();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const showCompleted = params.get('tab') === 'completed';
 
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const latestRequest = useRef(0);
 
-  const [status, setStatus] = useState<TicketStatus | ''>('');
+  const [status, setStatus] = useState<StatusFilter>('');
+  const [ratingFilter, setRatingFilter] = useState<RatingFilter>('');
   const [priority, setPriority] = useState<Priority | ''>('');
   const [category, setCategory] = useState<number | ''>('');
   const [zone, setZone] = useState<Zone | ''>('');
   const [assignee, setAssignee] = useState<number | ''>('');
   const [dueBucket, setDueBucket] = useState<'' | 'none' | 'almost' | 'overdue'>('');
-  const [completionTab, setCompletionTab] = useState<'open' | 'completed'>('open');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('priority');
   const [rowEdits, setRowEdits] = useState<Record<number, { assigneeId?: number; dueChoice?: string }>>({});
@@ -53,8 +68,30 @@ export default function TicketsPage() {
   const [staff, setStaff] = useState<User[]>([]);
   useEffect(() => {
     const requested = filterStorage.getItem('myhanns_ticket_status_filter');
-    if (requested !== null) { if (requested === 'overdue') setDueBucket('overdue'); else setStatus(requested === 'all' ? '' : requested as TicketStatus | ''); filterStorage.removeItem('myhanns_ticket_status_filter'); }
+    if (requested === null) return;
+    if (requested === 'overdue') setDueBucket('overdue');
+    else setStatus(STATUS_OPTIONS.find((option) => option === requested) ?? '');
+    filterStorage.removeItem('myhanns_ticket_status_filter');
   }, [filterStorage]);
+
+  const selectCompletionTab = (completed: boolean) => {
+    setStatus('');
+    const next = new URLSearchParams(params);
+    if (completed) next.set('tab', 'completed');
+    else next.delete('tab');
+    setParams(next);
+  };
+
+  const clearFilters = () => {
+    setStatus('');
+    setRatingFilter('');
+    setPriority('');
+    setCategory('');
+    setZone('');
+    setAssignee('');
+    setDueBucket('');
+    setSearch('');
+  };
 
   // deep link support: /tickets?scope=unassigned from the sidebar badge
   const scope = params.get('scope') === 'unassigned' ? ('unassigned' as const) : undefined;
@@ -72,7 +109,7 @@ export default function TicketsPage() {
     }
   }, [api, isAdmin]);
 
-  const hasFilters = Boolean(status || priority || category || zone || assignee || dueBucket || search.trim());
+  const hasFilters = Boolean((showCompleted ? ratingFilter : status) || priority || category || zone || assignee || dueBucket || search.trim());
   useEffect(() => {
     if (scope !== 'unassigned' || hasFilters) {
       setPinnedTicketId(null);
@@ -81,31 +118,33 @@ export default function TicketsPage() {
   }, [filterStorage, scope, hasFilters]);
 
   const reload = useCallback(async (silent = false) => {
+    const requestId = ++latestRequest.current;
     if (!silent) setLoading(true);
     setError('');
     try {
       const results = await api.listTickets({
-          status,
-          priority,
-          category_id: category || undefined,
-          zone: zone || undefined,
-          assignee_id: assignee || undefined,
-          search: search.trim(),
-          scope,
-        });
+        status: showCompleted ? 'completed' : status,
+        priority,
+        category_id: category || undefined,
+        zone: zone || undefined,
+        assignee_id: assignee || undefined,
+        search: search.trim(),
+        scope,
+      });
+      if (requestId !== latestRequest.current) return;
       const dueFiltered = dueBucket ? results.filter((ticket) => {
         if (dueBucket === 'none') return !ticket.due_at;
         if (!ticket.due_at) return false;
         const remaining = new Date(ticket.due_at.replace(' ', 'T')).getTime() - Date.now();
         return dueBucket === 'overdue' ? remaining < 0 : remaining >= 0 && remaining <= 86_400_000;
       }) : results;
-      setTickets(dueFiltered.filter((ticket) => completionTab === 'completed' ? ticket.status === 'completed' : ticket.status !== 'completed'));
+      setTickets(dueFiltered);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load tickets.');
+      if (requestId === latestRequest.current) setError(err instanceof Error ? err.message : 'Failed to load tickets.');
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
-  }, [api, status, priority, category, zone, assignee, search, scope, dueBucket, completionTab]);
+  }, [api, status, priority, category, zone, assignee, search, scope, dueBucket, showCompleted]);
 
   // debounce search
   useEffect(() => {
@@ -124,7 +163,13 @@ export default function TicketsPage() {
   }, [isAdmin, reload]);
 
   const sorted = useMemo(() => {
-    const list = [...tickets];
+    const list = tickets.filter((ticket) => {
+      if (!showCompleted) return ticket.status !== 'completed';
+      if (ticket.status !== 'completed') return false;
+      if (ratingFilter === '') return true;
+      if (ratingFilter === 'unrated') return ticket.rating === null;
+      return ticket.rating?.stars === ratingFilter;
+    });
     if (sort === 'newest') list.sort((a, b) => b.created_at.localeCompare(a.created_at));
     else if (sort === 'due') list.sort((a, b) => (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'));
     else list.sort((a, b) => {
@@ -136,7 +181,7 @@ export default function TicketsPage() {
       if (index > 0) list.unshift(...list.splice(index, 1));
     }
     return list;
-  }, [tickets, sort, scope, hasFilters, pinnedTicketId]);
+  }, [tickets, showCompleted, ratingFilter, sort, scope, hasFilters, pinnedTicketId]);
 
   const savePoolRow = async (ticket: Ticket) => {
     const edit = rowEdits[ticket.id] ?? {};
@@ -193,16 +238,15 @@ export default function TicketsPage() {
 
       <div className="card">
         <nav className="subnav" aria-label="Ticket completion filter" style={{ marginBottom: 14 }}>
-          <button type="button" className={`subnav__btn${completionTab === 'open' ? ' is-on' : ''}`} onClick={() => { setCompletionTab('open'); setStatus(''); }}>All except Completed</button>
-          <button type="button" className={`subnav__btn${completionTab === 'completed' ? ' is-on' : ''}`} onClick={() => { setCompletionTab('completed'); setStatus(''); }}>Completed</button>
+          <button type="button" className={`subnav__btn${showCompleted ? '' : ' is-on'}`} aria-pressed={!showCompleted} onClick={() => selectCompletionTab(false)}>All except Completed</button>
+          <button type="button" className={`subnav__btn${showCompleted ? ' is-on' : ''}`} aria-pressed={showCompleted} onClick={() => selectCompletionTab(true)}>Completed</button>
         </nav>
         <div className="filterbar">
-          <Dropdown
-            value={status}
-            onChange={(v) => setStatus(v as TicketStatus | '')}
-            ariaLabel="Filter by status"
-            options={STATUS_OPTIONS.map((s) => ({ value: s, label: s === '' ? 'All statuses' : STATUS_LABEL[s] }))}
-          />
+          {showCompleted ? (
+            <Dropdown value={ratingFilter} onChange={setRatingFilter} ariaLabel="Filter by rating" options={RATING_OPTIONS} />
+          ) : (
+            <Dropdown value={status} onChange={setStatus} ariaLabel="Filter by status" options={STATUS_OPTIONS.map((value) => ({ value, label: STATUS_LABEL[value] }))} />
+          )}
           <Dropdown
             value={priority}
             onChange={(v) => setPriority(v as Priority | '')}
@@ -247,7 +291,7 @@ export default function TicketsPage() {
               />
             </>
           )}
-          <button className="btn btn--ghost clear-filters" type="button" onClick={() => { setStatus(''); setPriority(''); setCategory(''); setZone(''); setAssignee(''); setDueBucket(''); }}>Clear All Filters</button>
+          <button className="btn btn--ghost clear-filters" type="button" onClick={clearFilters}>Clear All Filters</button>
           <div className="search-wrap">
             <input
               type="text"
@@ -274,13 +318,13 @@ export default function TicketsPage() {
         </div>
 
         {error && <div className="err-box">{error}</div>}
-        {loading && !tickets.length ? (
+        {loading && sorted.length === 0 ? (
           <div className="spinner">Loading tickets…</div>
         ) : sorted.length === 0 ? (
           <div className="empty">No tickets match the current filters.</div>
         ) : (
           <div className="table-wrap">
-            <table className="tbl">
+            <table className={showCompleted ? 'tbl ticket-pool--completed' : 'tbl'}>
               <thead>
                 <tr>
                   <th>Ticket No</th>
@@ -292,6 +336,7 @@ export default function TicketsPage() {
                   <th>Assignee</th>
                   <th>Due</th>
                   <th>Reported Time</th>
+                  {showCompleted && <th>Resident rating</th>}
                   {scope === 'unassigned' && isAdmin && <th>Actions</th>}
                 </tr>
               </thead>
@@ -302,7 +347,7 @@ export default function TicketsPage() {
                       {t.ticket_no}
                       {t.is_demo && <span className="badge badge--demo">DEMO</span>}
                     </td>
-                    <td>
+                    <td className="ticket-issue">
                       <div className={`strong${t.admin_attention ? ' is-alert' : ''}`}>{t.admin_attention && <i className="fa-solid fa-triangle-exclamation" aria-label="Admin attention required" />} {t.title}</div>
                       <div style={{ color: 'var(--ink-soft)', fontSize: 12.5 }}>{t.location_desc}</div>
                     </td>
@@ -327,8 +372,22 @@ export default function TicketsPage() {
                         t.assignee_name ? t.assignee_name : <i className="none-value">None</i>
                       )}
                     </td>
-                    <td className={`mono${t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? dueLabel(t) : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <i className={!t.due_at ? 'none-value' : undefined}>{dueLabel(t) === '—' ? 'None' : dueLabel(t)}</i>}</td>
-                    <td className="mono">{t.created_at}</td>
+                    <td className={`mono ticket-time${t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? dueLabel(t) : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <i className={!t.due_at ? 'none-value' : undefined}>{dueLabel(t) === '—' ? 'None' : dueLabel(t)}</i>}</td>
+                    <td className="mono ticket-time">{t.created_at}</td>
+                    {showCompleted && (
+                      <td className="ticket-rating">
+                        {t.rating ? (
+                          <>
+                            <span className="stars" role="img" aria-label={`${t.rating.stars} out of 5 stars`}>
+                              {'★'.repeat(t.rating.stars)}{'☆'.repeat(5 - t.rating.stars)}
+                            </span>
+                            {t.rating.comment && <span className="ticket-rating__remark">{t.rating.comment}</span>}
+                          </>
+                        ) : (
+                          <span className="none-value">{t.rating === null ? 'Unrated' : 'Rating unavailable'}</span>
+                        )}
+                      </td>
+                    )}
                     {scope === 'unassigned' && isAdmin && <td onClick={(event) => event.stopPropagation()}>{rowEdits[t.id] ? <><button className="btn btn--sm btn--primary" onClick={() => void savePoolRow(t)}>Save</button> <button className="btn btn--sm btn--danger" onClick={() => void deletePoolRow(t)}>Delete</button></> : <span className="none-value">—</span>}</td>}
                   </tr>
                 ))}

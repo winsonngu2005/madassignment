@@ -8,6 +8,7 @@ import type {
   Rating,
   StatusLog,
   Ticket,
+  TicketRequest,
   TicketStatus,
   User,
   Zone,
@@ -20,6 +21,7 @@ export interface Db {
   logs: StatusLog[];
   ratings: Rating[];
   seq: { ticket: number; log: number; rating: number; request: number };
+  sandboxRequestsSeeded?: true;
 }
 
 const now = () => new Date();
@@ -133,6 +135,7 @@ interface SeedTicket {
   actorCompleted?: string;
   assignNote?: string;
   completeNote?: string;
+  sandboxRequest?: Pick<TicketRequest, 'type' | 'reason' | 'to_staff_id'>;
 }
 
 const seedTickets: SeedTicket[] = [
@@ -210,6 +213,7 @@ const seedTickets: SeedTicket[] = [
     assignee: 10,
     acceptedAt: daysAgo(0, 9, 10),
     actorAccepted: 'Admin Alice',
+    sandboxRequest: { type: 'co_worker', to_staff_id: 11, reason: 'I need help checking both light fittings while the car park entrance stays open.' },
   },
   {
     residentId: 2, catId: 2, zone: 'B',
@@ -238,6 +242,7 @@ const seedTickets: SeedTicket[] = [
     actorAccepted: 'Admin Alice',
     actorAssigned: 'Auto-match (zone A + Public Facility)',
     assignNote: 'Auto-assigned by zone + category match; vendor quote pending.',
+    sandboxRequest: { type: 'more_time', reason: 'The supplier needs another day to deliver the replacement button panel.' },
   },
   {
     residentId: 4, catId: 4, zone: 'B',
@@ -254,6 +259,7 @@ const seedTickets: SeedTicket[] = [
     actorAccepted: 'Admin Alice',
     actorAssigned: 'Auto-match (zone B + Noise Disturbance)',
     assignNote: 'Notice letter issued to unit owner; follow-up visit.',
+    sandboxRequest: { type: 'reassign', reason: 'The follow-up visit needs to happen before 7 AM, when I am off duty.' },
   },
   {
     residentId: 2, catId: 1, zone: 'A',
@@ -444,6 +450,40 @@ export function buildSeed(): Db {
 
   db.users.forEach((u) => { u.duty_status ??= 'on_duty'; });
   return db;
+}
+
+export function seedSandboxRequests(db: Db): boolean {
+  if (db.sandboxRequestsSeeded) return false;
+
+  const createdAt = now();
+  seedTickets.forEach((sample, index) => {
+    const request = sample.sandboxRequest;
+    if (!request) return;
+    const ticket = db.tickets.find((t) => t.id === index + 1 && t.title === sample.title);
+    if (!ticket || ticket.status !== sample.status || ticket.assignee_id !== sample.assignee || ticket.requests?.length) return;
+
+    const staff = db.users.find((user) => user.id === ticket.assignee_id && user.role === 'staff');
+    if (!staff) return;
+
+    const coWorker = db.users.find((user) => user.id === request.to_staff_id && user.role === 'staff');
+    if (request.type === 'co_worker' && (!coWorker || ticket.co_assignee_id)) return;
+
+    const dueAt = Date.parse(ticket.due_at?.replace(' ', 'T') ?? '');
+    const extension = new Date(Math.max(createdAt.getTime(), dueAt || 0) + 24 * 60 * 60 * 1000);
+    ticket.requests = [{
+      ...request,
+      id: ++db.seq.request,
+      from_staff_id: staff.id,
+      from_staff_name: staff.name,
+      ...(coWorker && { to_staff_name: coWorker.name }),
+      ...(request.type === 'more_time' && { new_due_at: iso(extension) }),
+      status: 'pending',
+      created_at: iso(createdAt),
+    }];
+  });
+
+  db.sandboxRequestsSeeded = true;
+  return true;
 }
 
 export { iso };

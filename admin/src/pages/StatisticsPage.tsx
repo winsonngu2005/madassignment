@@ -143,7 +143,7 @@ export default function StatisticsPage() {
           <div className="l"><i className="fa-solid fa-gears" aria-hidden="true" /> In progress</div>
           {isAdmin && <b className="dashboard-prompt">View In Progress tickets →</b>}
         </button>
-        <button className={`kpi kpi--ok${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && (filterStorage.setItem('myhanns_ticket_status_filter', 'completed'), navigate('/tickets'))}>
+        <button className={`kpi kpi--ok${isAdmin ? ' dashboard-shortcut' : ''}`} onClick={() => isAdmin && navigate('/tickets?tab=completed')}>
           <div className="n">{s.completed}</div>
           <div className="l"><i className="fa-solid fa-circle-check" aria-hidden="true" /> Completed</div>
           {isAdmin && <b className="dashboard-prompt">View Completed tickets →</b>}

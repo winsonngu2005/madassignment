@@ -36,11 +36,21 @@ function SandboxTickets() {
       </div>
       <div className="card">
         <h2>{draft.id ? 'Edit mock ticket' : 'Add mock ticket'}</h2>
-        <div className="filterbar">
-          <input placeholder="Ticket title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-          <input placeholder="Location" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
-          <Dropdown value={draft.status} onChange={(status) => setDraft({ ...draft, status })} ariaLabel="Sandbox status" options={['pending', 'in_progress', 'completed', 'rejected'].map((value) => ({ value, label: value }))} />
-          <input placeholder="Assignee" value={draft.assignee} onChange={(e) => setDraft({ ...draft, assignee: e.target.value })} />
+        <div className="filterbar sandbox-ticket-fields">
+          <input type="text" aria-label="Ticket title" placeholder="Ticket title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          <input type="text" aria-label="Location" placeholder="Location" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
+          <Dropdown
+            value={draft.status}
+            onChange={(status) => setDraft({ ...draft, status })}
+            ariaLabel="Sandbox status"
+            options={[
+              { value: 'pending', label: 'Pending' },
+              { value: 'in_progress', label: 'In Progress' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'rejected', label: 'Rejected' },
+            ]}
+          />
+          <input type="text" aria-label="Assignee" placeholder="Assignee" value={draft.assignee} onChange={(e) => setDraft({ ...draft, assignee: e.target.value })} />
           <button className="btn btn--primary" onClick={save}>Save ticket</button>
         </div>
       </div>

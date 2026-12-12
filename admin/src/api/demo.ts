@@ -81,7 +81,7 @@ export function listDemoBundles(): TicketBundle[] {
 }
 
 export function listDemoTickets(): Ticket[] {
-  return load().bundles.map((b) => b.ticket);
+  return load().bundles.map(({ ticket, rating }) => ({ ...ticket, rating: rating ?? null }));
 }
 
 export function getDemoBundle(id: number): TicketBundle | null {

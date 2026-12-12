@@ -680,6 +680,11 @@ table.tbl td.strong { font-weight: 600; }
 
 .rating-box { display: flex; gap: 10px; align-items: baseline; }
 .stars { color: #f59e0b; font-size: 18px; letter-spacing: 2px; }
+table.ticket-pool--completed td.ticket-time { white-space: normal; min-width: 84px; }
+.ticket-pool--completed .ticket-issue { min-width: 110px; }
+.ticket-rating { min-width: 140px; }
+.ticket-rating .stars { display: block; color: #a05b00; white-space: nowrap; }
+.ticket-rating__remark { display: block; color: var(--ink-soft); font-size: 12.5px; overflow-wrap: anywhere; }
 
 .action-row { display: flex; gap: 10px; flex-wrap: wrap; }
 
@@ -999,6 +1004,10 @@ table.tbl td.strong { font-weight: 600; }
 @media (max-width: 700px) {
   .shell { display: block; width: 100%; overflow-x: clip; }
   .sidebar { position: relative; width: 100%; height: auto; min-height: 0; }
+  .sidebar.is-collapsed { width: 100%; }
+  .sidebar.is-collapsed .sidebar__nav, .sidebar.is-collapsed .sidebar__foot { display: none; }
+  .sidebar.is-collapsed .sidebar__brand { display: none; }
+  .sidebar.is-collapsed .sidebar__toggle { margin-bottom: 0; }
   .sidebar__body { padding: 12px; }
   .sidebar__toggle { position: static; transform: none; width: 34px; height: 34px; margin: 0 0 8px auto; box-shadow: none; }
   .sidebar__brand { padding: 0 4px 10px; margin: 0 0 8px; }
@@ -1016,5 +1025,9 @@ table.tbl td.strong { font-weight: 600; }
   .step__when { display: none; }
 }
 .sandbox-banner { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 18px; margin-bottom:16px; border-radius:10px; background:#f59e0b; color:#1f2937; }
+.sandbox-ticket-fields input { flex: 1 1 160px; width: auto; min-width: 0; min-height: 40px; }
+.sandbox-ticket-fields .dd { flex: 1 1 160px; min-width: 0; }
+.sandbox-ticket-fields .dd-btn, .sandbox-ticket-fields .btn { min-height: 40px; }
+.sandbox-ticket-fields .dd-btn { width: 100%; min-width: 0; }
 .sandbox-theme .card,.sandbox-theme .kpi { background:#fffdf5; }
 .strong.is-alert .fa-triangle-exclamation { margin-right: 5px; }

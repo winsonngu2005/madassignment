@@ -27,9 +27,10 @@ import type {
 import { CATEGORY_PROFESSIONS } from '../professions';
 import { USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
-import { Db, buildSeed, iso } from './db';
+import { Db, buildSeed, iso, seedSandboxRequests } from './db';
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
+const SANDBOX_DATABASE_KEY = 'myhanns_sandbox_mock_db_v1';
 
 function load(databaseKey: string): Db {
   try {
@@ -63,7 +64,7 @@ function load(databaseKey: string): Db {
             ticket.acceptance_due_at = iso(new Date(completed.getTime() + 48 * 60 * 60 * 1000));
           }
         });
-        let changed = false;
+        let changed = databaseKey === SANDBOX_DATABASE_KEY && seedSandboxRequests(db);
         db.users.filter((u) => u.role === 'admin' && u.name === 'Admin Alice').forEach((u) => { u.name = 'Jia Ying'; changed = true; });
         db.tickets.forEach((ticket) => {
           if (ticket.acceptance_status === 'awaiting_acceptance' && ticket.acceptance_due_at && new Date(ticket.acceptance_due_at.replace(' ', 'T')).getTime() <= Date.now()) {
@@ -82,6 +83,7 @@ function load(databaseKey: string): Db {
     /* corrupted — reseed */
   }
   const db = buildSeed();
+  if (databaseKey === SANDBOX_DATABASE_KEY) seedSandboxRequests(db);
   save(databaseKey, db);
   return db;
 }
@@ -444,6 +446,11 @@ const createMockApi = (databaseKey: string) => ({
       }
       return true;
     });
+
+    if (filter.status === 'completed') {
+      const ratings = new Map(db.ratings.map((rating) => [rating.ticket_id, rating]));
+      list = list.map((ticket) => ({ ...ticket, rating: ratings.get(ticket.id) ?? null }));
+    }
 
     return list.sort((a, b) => {
       const pr = PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority];
@@ -945,4 +952,4 @@ const createMockApi = (databaseKey: string) => ({
 });
 
 export const mockApi = createMockApi('cst_admin_mock_db_v2');
-export const sandboxApi = createMockApi('myhanns_sandbox_mock_db_v1');
+export const sandboxApi = createMockApi(SANDBOX_DATABASE_KEY);

@@ -90,6 +90,7 @@ export interface Rating {
 
 export interface Ticket {
   id: number;
+  rating?: Pick<Rating, 'stars' | 'comment'> | null;
   ticket_no: string; // CS-YYYYMMDD-XXXX
   resident_id: number;
   resident_name: string;

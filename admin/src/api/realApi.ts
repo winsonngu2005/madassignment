@@ -103,7 +103,7 @@ export const realApi = {
   },
 
   async listTickets(filter: TicketFilter): Promise<Ticket[]> {
-    return request<Ticket[]>(
+    const tickets = await request<Ticket[]>(
       `/admin/tickets${qs({
         status: filter.status,
         category_id: filter.category_id,
@@ -114,6 +114,22 @@ export const realApi = {
         search: filter.search,
       })}`,
     );
+    if (filter.status !== 'completed') return tickets;
+
+    // The existing list endpoint may omit ratings. Fetch only the missing
+    // ratings from ticket details, with a bounded number of requests in flight.
+    const pendingRatings = tickets.filter((ticket) => ticket.rating === undefined);
+    const ratings = new Map<number, Ticket['rating']>();
+    const batchSize = 8;
+    for (let start = 0; start < pendingRatings.length; start += batchSize) {
+      const batch = pendingRatings.slice(start, start + batchSize);
+      const results = await Promise.allSettled(batch.map(({ id }) => realApi.getTicket(id)));
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') ratings.set(batch[index].id, result.value.rating);
+        else if (result.reason instanceof ApiError && result.reason.status === 401) throw result.reason;
+      });
+    }
+    return tickets.map((ticket) => ratings.has(ticket.id) ? { ...ticket, rating: ratings.get(ticket.id) } : ticket);
   },
 
   async unassignedCount(): Promise<number> {

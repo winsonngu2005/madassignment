@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/widgets/approximate_location_map.dart';
 import 'api.dart';
+part 'presentation.dart';
 part 'updates.dart';
 part 'home.dart';
 part 'report.dart';
@@ -16,34 +18,31 @@ const blue = Color(0xff234be0),
     navy = Color(0xff0e1732),
     canvas = Color(0xfff2f5fb);
 const brand = 'admin/public/images/myhanns-heart.png';
-String localTime(String? value) => value == null
-    ? '—'
-    : DateTime.parse(value.contains('T') ? value : '${value}Z')
-          .toLocal()
-          .toString()
-          .substring(0, 16);
+String localTime(String? value) {
+  if (value == null) return '—';
+  final d = DateTime.parse(value.contains('T') ? value : '${value}Z')
+      .toUtc()
+      .add(const Duration(hours: 8));
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return "${d.day} ${months[d.month - 1]} ${d.year}, ${d.hour % 12 == 0 ? 12 : d.hour % 12}:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}";
+}
+
 Widget heading(String title) => Padding(
-  padding: const EdgeInsets.only(top: 16, bottom: 10),
-  child: Text(
-    title,
-    style: const TextStyle(
-      fontSize: 19,
-      fontWeight: FontWeight.w700,
-      color: navy,
-    ),
-  ),
-);
-Widget panel(List<Widget> children, {Color color = Colors.white}) => Container(
-  margin: const EdgeInsets.only(bottom: 12),
-  padding: const EdgeInsets.all(18),
-  decoration: BoxDecoration(
-    color: color,
-    borderRadius: BorderRadius.circular(18),
-  ),
-  child: Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: children,
-  ),
+  padding: const EdgeInsets.only(top: 12, bottom: 12),
+  child: Text(title, style: titleStyle),
 );
 Widget field(
   String label,
@@ -52,26 +51,29 @@ Widget field(
   bool secret = false,
   int lines = 1,
   Widget? suffix,
+  IconData? icon,
   int? limit,
 }) => Padding(
   padding: const EdgeInsets.only(bottom: 14),
   child: TextFormField(
     initialValue: initial,
+    keyboardType: label == 'Email'
+        ? TextInputType.emailAddress
+        : label == 'Phone'
+        ? TextInputType.phone
+        : null,
+    autocorrect: !label.toLowerCase().contains('password') && label != 'Email',
     obscureText: secret,
     maxLines: lines,
     onChanged: changed,
     maxLength: limit,
-    decoration: InputDecoration(labelText: label, suffixIcon: suffix),
+    decoration: InputDecoration(
+      labelText: label,
+      suffixIcon: suffix,
+      prefixIcon: icon == null ? null : Icon(icon),
+    ),
   ),
 );
-void message(BuildContext context, Object e) {
-  if (context.mounted) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(e.toString())));
-  }
-}
-
 Future<String?> ask(BuildContext context, String label) async {
   var text = '';
   return showDialog<String>(
@@ -152,41 +154,16 @@ class _Session extends State<CommunityServiceApp> {
     navigatorKey: nav,
     title: 'MyHanns',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: blue,
-        primary: blue,
-        surface: Colors.white,
-      ),
-      scaffoldBackgroundColor: canvas,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: navy,
-        foregroundColor: Colors.white,
-        centerTitle: false,
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    ),
+    theme: residentTheme(),
     home: loading
-        ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+        ? const Scaffold(body: BrandLoader('MyHanns', full: true))
         : error != null
         ? Scaffold(
             body: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(error!),
+                  problem(error!),
                   FilledButton(
                     onPressed: () {
                       setState(() {
@@ -218,8 +195,10 @@ class SignIn extends StatefulWidget {
 
 class _SignIn extends State<SignIn> {
   bool register = false, busy = false, show = false;
-  String email = '', password = '', name = '', error = '';
+  String email = '', password = '', name = '', error = '', welcome = '';
   Future<void> submit() async {
+    if (busy) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       busy = true;
       error = '';
@@ -236,6 +215,11 @@ class _SignIn extends State<SignIn> {
         register ? '/auth/register' : '/auth/login',
         data: {'name': name, 'email': email.trim(), 'password': password},
       );
+      if (!mounted) return;
+      setState(() => welcome = "Welcome, ${result['name']}");
+      if (!reduced(context)) {
+        await Future<void>.delayed(const Duration(milliseconds: 1650));
+      }
       if (mounted) await widget.login(result);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -246,83 +230,115 @@ class _SignIn extends State<SignIn> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(22),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                panel([
-                  Image.asset(brand, height: 76),
-                  const Text(
-                    'MyHanns',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const Text(
-                    'Resident services',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white70),
-                  ),
-                ], color: navy),
-                heading(register ? 'Create your account' : 'Welcome back'),
-                if (register)
-                  KeyedSubtree(
-                    key: const ValueKey('name'),
-                    child: field('Full name', (v) => name = v, initial: name),
-                  ),
-                KeyedSubtree(
-                  key: const ValueKey('email'),
-                  child: field('Email', (v) => email = v, initial: email),
-                ),
-                KeyedSubtree(
-                  key: const ValueKey('password'),
-                  child: field(
-                    'Password',
-                    (v) => password = v,
-                    secret: !show,
-                    initial: password,
-                    suffix: IconButton(
-                      onPressed: () => setState(() => show = !show),
-                      icon: Icon(
-                        show ? Icons.visibility_off : Icons.visibility,
+    body: working(
+      busy
+          ? (welcome.isEmpty
+                ? (register ? 'Creating account…' : 'Signing in…')
+                : welcome)
+          : null,
+      full: true,
+      Container(
+        decoration: sky,
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(child: mark(80)),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'MyHanns',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -.8,
                       ),
                     ),
-                  ),
+                    const Text(
+                      'Resident services',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 16),
+                    ),
+                    const SizedBox(height: 28),
+                    panel([
+                      Text(
+                        register ? 'Create your account' : 'Welcome back',
+                        style: titleStyle.copyWith(fontSize: 24),
+                      ),
+                      const SizedBox(height: 22),
+                      if (register)
+                        KeyedSubtree(
+                          key: const ValueKey('name'),
+                          child: field(
+                            'Full name',
+                            (v) => name = v,
+                            initial: name,
+                            icon: Icons.person_outline,
+                          ),
+                        ),
+                      KeyedSubtree(
+                        key: const ValueKey('email'),
+                        child: field(
+                          'Email',
+                          (v) => email = v,
+                          initial: email,
+                          icon: Icons.mail_outline,
+                        ),
+                      ),
+                      KeyedSubtree(
+                        key: const ValueKey('password'),
+                        child: field(
+                          'Password',
+                          (v) => password = v,
+                          secret: !show,
+                          icon: Icons.lock_outline,
+                          initial: password,
+                          suffix: IconButton(
+                            tooltip: show ? 'Hide password' : 'Show password',
+                            onPressed: () => setState(() => show = !show),
+                            icon: Icon(
+                              show ? Icons.visibility_off : Icons.visibility,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (error.isNotEmpty) problem(error),
+                      FilledButton(
+                        onPressed: busy ? null : submit,
+                        child: Text(
+                          busy
+                              ? 'Please wait…'
+                              : register
+                              ? 'Register'
+                              : 'Sign in',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                register = !register;
+                                error = '';
+                              }),
+                        child: Text(
+                          register ? 'Back to sign in' : 'Create account',
+                        ),
+                      ),
+                    ]),
+                    const Text(
+                      style: TextStyle(color: Colors.white70, height: 1.45),
+                      'For help resetting your password, contact community management.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                 ),
-                if (error.isNotEmpty)
-                  Text(error, style: const TextStyle(color: Colors.red)),
-                FilledButton(
-                  onPressed: busy ? null : submit,
-                  child: Text(
-                    busy
-                        ? 'Please wait…'
-                        : register
-                        ? 'Register'
-                        : 'Sign in',
-                  ),
-                ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          register = !register;
-                          error = '';
-                        }),
-                  child: Text(register ? 'Back to sign in' : 'Create account'),
-                ),
-                const Text(
-                  'For help resetting your password, contact community management.',
-                  textAlign: TextAlign.center,
-                ),
-              ],
+              ),
             ),
           ),
         ),

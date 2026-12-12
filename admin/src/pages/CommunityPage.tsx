@@ -1,3 +1,4 @@
+import { useConfirmation } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
@@ -14,6 +15,7 @@ export default function CommunityPage(){
 }
 
 function Community(){
+  const [ask, confirmation] = useConfirmation();
   const [notices,setNotices] = useState<Post[]>([]);
   const [reports,setReports] = useState<Post[]>([]);
   const [busy,setBusy] = useState(false);
@@ -25,7 +27,7 @@ function Community(){
     setReports(flags);
   }
   useEffect(()=>{void load().catch(e=>setError(e.message));},[]);
-  useLiveRefresh(() => load().catch(e => setError(e.message)), busy);
+  useLiveRefresh(() => load().catch(e => setError(e.message)), busy || !!confirmation);
   async function save(path:string, data:object, form?:HTMLFormElement){
     setBusy(true);
     setError('');
@@ -37,12 +39,16 @@ function Community(){
     finally{setBusy(false);}
   }
   return <>
+    {confirmation}
     <div className="page-head"><div className="left"><h1>Community</h1><p>Publish notices and review reported discussions.</p></div></div>
     {error && <div className="err-box" role="alert">{error}</div>}
-    <form className="card" onSubmit={e=>{
+    <form className="card" onSubmit={async e=>{
       e.preventDefault();
       const form=e.currentTarget;
-      if(window.confirm('Publish to all residents?')) void save('/announcements',Object.fromEntries(new FormData(form)),form);
+      const data = Object.fromEntries(new FormData(form));
+      if (await ask({ title: 'Publish notice?', subject: String(data.title), detail: 'All residents will be able to read this notice.', action: 'Publish' })) {
+        void save('/announcements', data, form);
+      }
     }}>
       <h2>New notice</h2>
       <label className="field"><span className="lbl">Title</span><input type="text" name="title" maxLength={140} required /></label>
@@ -55,8 +61,12 @@ function Community(){
       {list.map(p=><article key={p.id} style={{overflowWrap:'anywhere'}}>
         <h3>{p.title || 'Reply'}</h3><small>{p.name} · {p.created_at} UTC</small>
         <p style={{whiteSpace:'pre-wrap'}}>{p.body}</p>
-        <button className="btn btn--ghost" disabled={busy} onClick={()=>{
-          const reason=window.prompt('Reason for removal');
+        <button className="btn btn--ghost" disabled={busy} onClick={async ()=>{
+          const reason = await ask({
+            title: i ? 'Withdraw notice?' : 'Hide content?', subject: p.title || 'Reply by ' + p.name,
+            detail: 'Residents will no longer see this ' + (i ? 'notice.' : 'message.'),
+            action: i ? 'Withdraw' : 'Hide', tone: 'danger', requireReason: true,
+          });
           if(reason?.trim()) void save('/'+(i?'announcements':'forum')+'/'+p.id+'/hide',{reason});
         }}>{i?'Withdraw':'Hide content'}</button>
       </article>)}

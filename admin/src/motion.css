@@ -14,9 +14,9 @@
   100% { scale: 1; rotate: 0deg; }
 }
 @keyframes notify {
-  0% { opacity: 0; translate: 0 60px; scale: .85; }
-  40% { opacity: 1; translate: 0 -9px; scale: 1.04; }
-  66% { translate: 0 3px; scale: .99; }
+  0% { opacity: 0; translate: 0 -60px; scale: .85; }
+  40% { opacity: 1; translate: 0 9px; scale: 1.04; }
+  66% { translate: 0 -3px; scale: .99; }
   100% { translate: 0 0; scale: 1; }
 }
 @keyframes route-light {
@@ -73,7 +73,9 @@ button[aria-busy=true] > i, .modal[aria-busy=true] .modal-actions button:last-ch
 .saving-status, .toast {
   position: fixed;
   z-index: 90;
-  bottom: 24px;
+  top: calc(18px + env(safe-area-inset-top, 0px));
+  bottom: auto;
+  overflow-wrap: anywhere;
   left: 50%;
   transform: translate(-50%, 0);
   display: flex;
@@ -95,8 +97,10 @@ button[aria-busy=true] > i, .modal[aria-busy=true] .modal-actions button:last-ch
 .toast--err { background: #8d1e34; }
 .toast > i { font-size: 24px; color: #68e3b4; }
 .toast--err > i { color: #fff; }
-.toast:not(.toast--show) { opacity: 0; translate: 0 10px; }
-dialog .toast { position: sticky; bottom: 0; width: 100%; max-width: 100%; left: auto; transform: none; }
+.toast:not(.toast--show) { opacity: 0; translate: 0 -10px; }
+.confirmation { overflow-wrap: anywhere; }
+.confirmation strong { display: block; padding: 14px; border-radius: 10px; background: var(--canvas, #f2f5fb); }
+.confirmation p { color: var(--ink-soft); margin: 14px 0; line-height: 1.5; }
 
 /* The native dialog keeps clicks and keyboard focus off the covered workspace. */
 dialog.welcome {

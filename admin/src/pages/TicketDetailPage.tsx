@@ -1,3 +1,4 @@
+import { useConfirmation, requestDecision } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import AssistanceDialog from '../components/AssistanceDialog';
 import { displayTime } from '../util';
@@ -45,6 +46,7 @@ const REQ_LABEL: Record<string, string> = {
 };
 
 export default function TicketDetailPage() {
+  const [ask, confirmation] = useConfirmation();
   const { api, sandbox } = useWorkspace();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -87,7 +89,7 @@ export default function TicketDetailPage() {
       if (err instanceof ApiError && [403,404].includes(err.status)) setBundle(null);
       setError(err instanceof Error ? err.message : 'Could not refresh the ticket.');
     }
-  }, loading || busy || !!dialog || !!viewerPhoto);
+  }, loading || busy || !!confirmation || !!dialog || !!viewerPhoto);
 
   const load = useCallback(async () => {
     generation.current++;
@@ -187,8 +189,8 @@ export default function TicketDetailPage() {
   const [cancelReason, setCancelReason] = useState('');
 
   // ---- admin request decisions ----
-  const decideRequest = (req: TicketRequest, approve: boolean) => {
-    if (!window.confirm(`${approve ? 'Approve' : 'Decline'} this ${REQ_LABEL[req.type]} request for ${ticket?.ticket_no}?`)) return;
+  const decideRequest = async (req: TicketRequest, approve: boolean) => {
+    if (!ticket || !await ask(requestDecision(req, approve, ticket.ticket_no, ticket.title))) return;
     void run(
       () =>
         approve
@@ -222,6 +224,7 @@ export default function TicketDetailPage() {
 
   return (
     <>
+      {confirmation}
       {error && <div role="alert" className="err-box">{error}</div>}
       {busy && !dialog && <div className="saving-status" role="status">Updating ticket…</div>}
       <div className="detail-back">

@@ -1,3 +1,4 @@
+import { useConfirmation } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import { ApiError } from '../api/realApi';
 import {USE_MOCK} from '../api/config';
@@ -41,6 +42,7 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
+  const [ask, confirmation] = useConfirmation();
   const { api, sandbox } = useWorkspace();
   const navigate = useNavigate();
   const { isAdmin, user } = useAuth();
@@ -137,7 +139,7 @@ export default function TicketsPage() {
       reload(true),
       isAdmin && api.listStaff().then(setStaff).catch(() => undefined),
     ]);
-  }, loading || !!pendingRow || Object.keys(rowEdits).length > 0);
+  }, loading || !!confirmation || !!pendingRow || Object.keys(rowEdits).length > 0);
 
   const filtered = useMemo(() => tickets.filter((ticket) => {
       if (dueBucket === 'none' && ticket.due_at) return false;
@@ -196,7 +198,7 @@ export default function TicketsPage() {
   };
 
   const deletePoolRow = async (ticket: Ticket) => {
-    if (!window.confirm(`Delete ${ticket.ticket_no}? This removes the ticket and its history.`)) return;
+    if (!await ask({ title: 'Delete ticket?', subject: ticket.ticket_no + ' · ' + ticket.title, detail: 'This removes the ticket and its history.', action: 'Delete', tone: 'danger' })) return;
     setPendingRow({id: ticket.id, action: 'delete'});
     try { await withProgress(api.deleteTicket(ticket.id)); discardEdit(ticket.id); await currentReload.current(true); toast('Ticket deleted.'); }
     catch (err) { toast(err instanceof Error ? err.message : 'Could not delete ticket.', 'err'); }
@@ -205,6 +207,7 @@ export default function TicketsPage() {
 
   return (
     <>
+      {confirmation}
       <div className="page-head">
         <div className="left">
           <h1>{scope ? 'Unassigned' : 'Ticket Pool'}</h1>

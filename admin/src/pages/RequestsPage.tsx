@@ -1,3 +1,4 @@
+import { useConfirmation, requestDecision } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import { displayTime } from '../util';
 import { useCallback, useEffect, useState } from 'react';
@@ -22,9 +23,10 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default function RequestsPage() {
+  const [ask, confirmation] = useConfirmation();
   const { api } = useWorkspace();
   const [rows, setRows] = useState<Row[]>([]);
-  const [decision, setDecision] = useState<{id: number; approve: boolean} | null>(null);
+  const [decision, setDecision] = useState<{ticketId: number; id: number; approve: boolean} | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const navigate = useNavigate();
@@ -49,12 +51,12 @@ export default function RequestsPage() {
   useLiveRefresh(() => api.listRequests().then(list => {
     setRows(list);
     setError('');
-  }).catch(() => setError('Could not refresh requests.')), loading || !!decision);
+  }).catch(() => setError('Could not refresh requests.')), loading || !!confirmation || !!decision);
 
   const decide = async (ticketId: number, requestId: number, approve: boolean) => {
     const row = rows.find(r => r.request.id === requestId && r.ticket_id === ticketId);
-    if (!row || !window.confirm(`${approve ? 'Approve' : 'Decline'} “${TYPE_LABEL[row.request.type]}” for ${row.ticket_no} · ${row.ticket_title}?`)) return;
-    setDecision({id: requestId, approve});
+    if (!row || !await ask(requestDecision(row.request, approve, row.ticket_no, row.ticket_title))) return;
+    setDecision({ticketId, id: requestId, approve});
     try {
       const bundle = await withProgress(approve
         ? api.approveRequest(ticketId, requestId)
@@ -74,6 +76,7 @@ export default function RequestsPage() {
 
   return (
     <>
+      {confirmation}
       <div className="page-head">
         <div className="left">
           <h1>
@@ -141,7 +144,7 @@ export default function RequestsPage() {
                       <button
                         className="btn btn--sm btn--ok"
                         disabled={!!decision}
-                        aria-busy={decision?.id === request.id && decision.approve === true}
+                        aria-busy={decision?.ticketId === ticket_id && decision.id === request.id && decision.approve === true}
                         onClick={() => void decide(ticket_id, request.id, true)}
                       >
                         <i className="fa-solid fa-check" aria-hidden="true" />
@@ -150,7 +153,7 @@ export default function RequestsPage() {
                       <button
                         className="btn btn--sm btn--danger"
                         disabled={!!decision}
-                        aria-busy={decision?.id === request.id && decision.approve === false}
+                        aria-busy={decision?.ticketId === ticket_id && decision.id === request.id && decision.approve === false}
                         onClick={() => void decide(ticket_id, request.id, false)}
                       >
                         <i className="fa-solid fa-xmark" aria-hidden="true" />

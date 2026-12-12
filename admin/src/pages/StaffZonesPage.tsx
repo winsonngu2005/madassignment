@@ -1,3 +1,4 @@
+import { useConfirmation } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import {request} from '../api/realApi';
 import { USE_MOCK } from '../api/config';
@@ -13,6 +14,7 @@ import { toast, withProgress } from '../util';
 type ZoneTab = '' | 'A' | 'B';
 
 export default function StaffZonesPage() {
+  const [ask, confirmation] = useConfirmation();
   const { api, sandbox } = useWorkspace();
   const { user, isAdmin } = useAuth();
   const [staff, setStaff] = useState<User[]>([]);
@@ -59,7 +61,7 @@ export default function StaffZonesPage() {
     refresh();
   }, [refresh]);
 
-  useLiveRefresh(refresh, loading || busy || addOpen || !!editingStaff || savingStaff !== null || selfBusy || (!isAdmin && USE_MOCK));
+  useLiveRefresh(refresh, loading || busy || !!confirmation || addOpen || !!editingStaff || savingStaff !== null || selfBusy || (!isAdmin && USE_MOCK));
 
   const toggleAddZone = (z: Zone) => {
     setAddZones((prev) => (prev.includes(z) ? prev.filter((x) => x !== z) : [...prev, z]));
@@ -171,7 +173,14 @@ export default function StaffZonesPage() {
   };
 
   const removeStaff = async (staffId: number) => {
-    if (!window.confirm(!sandbox && !USE_MOCK ? 'Deactivate this worker? Reassign their open tickets first.' : 'Delete this staff account? Active tickets will return to the unassigned pool.')) return;
+    const live = !sandbox && !USE_MOCK;
+    const action = live ? 'Deactivate' : 'Delete';
+    if (!await ask({
+      title: action + ' worker?',
+      subject: staff.find(member => member.id === staffId)?.name ?? 'Worker account',
+      detail: live ? 'Reassign open tickets first. This worker will lose access.' : 'Active tickets will return to the unassigned pool.',
+      action, tone: 'danger',
+    })) return;
     try {
       setSavingStaff(staffId);
       await withProgress(api.deleteStaff(staffId));
@@ -192,6 +201,7 @@ export default function StaffZonesPage() {
 
   return (
     <>
+      {confirmation}
       <div className="page-head">
         <div className="left">
           <h1>{isAdmin ? 'Staff Zones' : 'My Zones'}</h1>

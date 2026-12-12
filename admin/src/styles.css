@@ -861,7 +861,7 @@ table.ticket-pool--completed td.ticket-time { white-space: normal; min-width: 84
 
 .toast {
   position: fixed;
-  bottom: 26px;
+  top: 18px;
   left: 50%;
   transform: translate(-50%, 20px);
   opacity: 0;

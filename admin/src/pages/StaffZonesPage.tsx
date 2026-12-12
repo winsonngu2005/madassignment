@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import {request} from '../api/realApi';
 import { USE_MOCK } from '../api/config';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -58,6 +59,7 @@ export default function StaffZonesPage() {
     refresh();
   }, [refresh]);
 
+  useLiveRefresh(refresh, loading || busy || addOpen || !!editingStaff || savingStaff !== null || selfBusy || (!isAdmin && USE_MOCK));
 
   const toggleAddZone = (z: Zone) => {
     setAddZones((prev) => (prev.includes(z) ? prev.filter((x) => x !== z) : [...prev, z]));

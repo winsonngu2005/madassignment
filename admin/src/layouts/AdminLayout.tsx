@@ -1,3 +1,4 @@
+import { useChangeSignal } from '../api/updates';
 import {request} from '../api/realApi';
 import { useCallback, useEffect, useState } from 'react';
 import Welcome from '../components/Welcome';
@@ -28,6 +29,7 @@ export default function AdminLayout() {
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>(user?.duty_status ?? 'on_duty');
   const [sandboxEnabled, setSandboxEnabled] = useState(() => localStorage.getItem(SANDBOX_MODE_KEY) === 'on');
   const sandbox = isAdmin && sandboxEnabled;
+  const revision = useChangeSignal(sandbox || USE_MOCK);
   const [switching, setSwitching] = useState(false);
   const finishSwitch = useCallback(() => setSwitching(false), []);
   const api = sandbox ? sandboxApi : normalApi;
@@ -40,7 +42,7 @@ export default function AdminLayout() {
     // The API handles expired sessions. Keep the current profile on transient failures.
     void refreshProfile(controller.signal).catch(() => undefined);
     return () => controller.abort();
-  }, [sandbox, changingDuty, user?.id, refreshProfile]);
+  }, [sandbox, changingDuty, user?.id, revision, refreshProfile]);
 
   const toggleDuty = async () => {
     if (sandbox || changingDuty) return;
@@ -85,7 +87,7 @@ export default function AdminLayout() {
       active = false;
       window.removeEventListener('queuechange', refreshBadges);
     };
-  }, [api, sandbox, isAdmin, location.pathname, isUnassignedRoute]);
+  }, [api, sandbox, isAdmin, revision, location.pathname, isUnassignedRoute]);
 
   const isStaff = user?.role === 'staff';
 
@@ -219,7 +221,7 @@ export default function AdminLayout() {
         )}
         <div className="route-sweep" key={`sweep-${sandbox}-${location.pathname}-${isUnassignedRoute}`} aria-hidden="true" />
         <div className="page-transition" key={`${sandbox}-${location.pathname}-${isUnassignedRoute}`}>
-          <Outlet context={{ api, sandbox, unassigned, pendingRequests }} />
+          <Outlet context={{ api, sandbox, revision, unassigned, pendingRequests }} />
         </div>
       </main>
       {switching && <Welcome mode={sandbox ? 'sandbox' : 'normal'} onDone={finishSwitch} />}

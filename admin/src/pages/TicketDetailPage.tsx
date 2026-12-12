@@ -1,9 +1,10 @@
+import { useLiveRefresh } from '../api/updates';
 import AssistanceDialog from '../components/AssistanceDialog';
 import { displayTime } from '../util';
 import { USE_MOCK } from '../api/config';
 import { ApiError } from '../api/realApi';
 import { sampleCompletionFile } from '../api/mock/db';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
 import Modal from '../components/Modal';
@@ -72,8 +73,24 @@ export default function TicketDetailPage() {
   >(null);
   const [busy, setBusy] = useState(false);
 
+  const generation = useRef(0);
+  useLiveRefresh(async () => {
+    const current = generation.current;
+    try {
+      const updated = await api.getTicket(ticketId);
+      if (current !== generation.current) return;
+      setBundle(updated);
+      setError('');
+      setStaff(await api.listStaff());
+    } catch (err) {
+      if (current !== generation.current) return;
+      if (err instanceof ApiError && [403,404].includes(err.status)) setBundle(null);
+      setError(err instanceof Error ? err.message : 'Could not refresh the ticket.');
+    }
+  }, loading || busy || !!dialog || !!viewerPhoto);
 
   const load = useCallback(async () => {
+    generation.current++;
     setLoading(true);
     setError('');
     try {
@@ -99,6 +116,7 @@ export default function TicketDetailPage() {
     : 48;
 
   const run = async (fn: () => Promise<TicketBundle>, okMsg: string) => {
+    generation.current++;
     setBusy(true);
     try {
       const result = await withProgress(fn());

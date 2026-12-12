@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { ApiError } from '../api/realApi';
 import {USE_MOCK} from '../api/config';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -131,6 +132,12 @@ export default function TicketsPage() {
     };
   }, [reload, search]);
 
+  useLiveRefresh(async () => {
+    await Promise.all([
+      reload(true),
+      isAdmin && api.listStaff().then(setStaff).catch(() => undefined),
+    ]);
+  }, loading || !!pendingRow || Object.keys(rowEdits).length > 0);
 
   const filtered = useMemo(() => tickets.filter((ticket) => {
       if (dueBucket === 'none' && ticket.due_at) return false;

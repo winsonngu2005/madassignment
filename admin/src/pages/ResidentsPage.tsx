@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { realApi } from '../api/realApi';
@@ -39,6 +40,10 @@ function Directory({ sandbox }: { sandbox: boolean }) {
   }
   useEffect(() => { void refresh(); }, [api]);
 
+  useLiveRefresh(() => api.listResidents().then(list => {
+    setRows(list);
+    setError(false);
+  }).catch(() => setError(true)), loading || busy || !!editor);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

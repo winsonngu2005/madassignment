@@ -5,6 +5,7 @@ import type { sandboxApi } from './mock/mockApi';
 export interface Workspace {
   api: typeof api | typeof sandboxApi;
   sandbox: boolean;
+  revision: number;
   unassigned: number;
   pendingRequests: number;
 }

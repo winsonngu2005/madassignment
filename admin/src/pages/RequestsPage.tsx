@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { displayTime } from '../util';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -45,6 +46,10 @@ export default function RequestsPage() {
     void reload();
   }, [reload]);
 
+  useLiveRefresh(() => api.listRequests().then(list => {
+    setRows(list);
+    setError('');
+  }).catch(() => setError('Could not refresh requests.')), loading || !!decision);
 
   const decide = async (ticketId: number, requestId: number, approve: boolean) => {
     const row = rows.find(r => r.request.id === requestId && r.ticket_id === ticketId);

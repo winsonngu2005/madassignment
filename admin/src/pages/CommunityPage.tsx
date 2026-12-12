@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { request } from '../api/realApi';
@@ -24,6 +25,7 @@ function Community(){
     setReports(flags);
   }
   useEffect(()=>{void load().catch(e=>setError(e.message));},[]);
+  useLiveRefresh(() => load().catch(e => setError(e.message)), busy);
   async function save(path:string, data:object, form?:HTMLFormElement){
     setBusy(true);
     setError('');

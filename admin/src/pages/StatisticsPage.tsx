@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { USE_MOCK } from '../api';
@@ -35,6 +36,7 @@ export default function StatisticsPage() {
     }
   }, [api]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useLiveRefresh(refresh);
 
   const printReport = () => {
     window.print();

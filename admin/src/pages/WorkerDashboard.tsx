@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../api/updates';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { USE_MOCK } from '../api';
@@ -36,6 +37,7 @@ export default function WorkerDashboard() {
     }
   }, [api]);
   useEffect(() => { void refresh(); }, [refresh, user?.id]);
+  useLiveRefresh(refresh);
 
   if (!user || !tickets) return error ? <div className="err-box">{error}</div> : <div className="spinner" role="status">Loading your tickets…</div>;
 

@@ -1,6 +1,8 @@
 import type {
   AssignPayload,
   Category,
+  CommunityFeed,
+  CommunityPost,
   CompletePayload,
   DutyStatus,
   EditTicketPayload,
@@ -73,6 +75,22 @@ function jsonInit(method: string, payload: unknown): RequestInit {
 
 type Resident = Awaited<ReturnType<typeof import('./mock/mockApi').mockApi.listResidents>>[number];
 export const realApi = {
+  async getCommunity(includeModeration: boolean): Promise<CommunityFeed> {
+    const [notices, reports, forum] = await Promise.all([
+      includeModeration ? request<CommunityPost[]>('/announcements') : [],
+      includeModeration ? request<CommunityPost[]>('/admin/moderation') : [],
+      request<CommunityPost[]>('/forum'),
+    ]);
+    return { notices, reports, forum };
+  },
+  replyToDiscussion: (id: number, body: string) =>
+    request<void>(`/forum/${id}/reply`, jsonInit('POST', { body })),
+  publishNotice: (title: string, body: string) =>
+    request<void>('/announcements', jsonInit('POST', { title, body })),
+  hideCommunityPost: (id: number, notice: boolean, reason: string) =>
+    request<void>(`/${notice ? 'announcements' : 'forum'}/${id}/hide`, jsonInit('POST', { reason })),
+  dismissCommunityReports: (id: number) =>
+    request<void>(`/admin/moderation/${id}/dismiss`, jsonInit('POST', {})),
   listResidents: () => request<Resident[]>('/admin/residents'),
   saveResident: (id: number | undefined, data: Pick<User,'name'|'phone'|'email'|'archived'> & {password?: string}) =>
     request<void>(id ? '/admin/residents/'+id : '/admin/residents', jsonInit(id ? 'PATCH' : 'POST', data)),
@@ -118,10 +136,6 @@ export const realApi = {
       })}`,
     );
     return tickets;
-  },
-
-  async unassignedCount(): Promise<number> {
-    return request<number>('/admin/tickets/unassigned-count');
   },
 
   async getTicket(id: number): Promise<TicketBundle> {

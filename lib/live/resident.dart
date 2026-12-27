@@ -2,24 +2,37 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:geocoding/geocoding.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/widgets/approximate_location_map.dart';
 import 'api.dart';
+import 'dashboard.dart';
+import 'offline.dart';
+import 'push.dart';
 part 'presentation.dart';
+part 'motion.dart';
 part 'updates.dart';
 part 'home.dart';
 part 'edit_profile.dart';
 part 'replies.dart';
+part 'forum_report.dart';
 part 'report.dart';
 part 'detail.dart';
 
-const blue = Color(0xff234be0),
-    navy = Color(0xff0e1732),
-    canvas = Color(0xfff2f5fb);
+const blue = Color(0xff245582),
+    navy = Color(0xff101f34),
+    canvas = Color(0xfff4f7fa);
 const brand = 'admin/public/images/myhanns-heart.png';
+const signInPhoto = 'admin/public/images/hanns.jpg';
+const communityCourtyard = 'assets/myhanns/community-courtyard.png';
 String localTime(String? value) {
   if (value == null) return '—';
   final d = DateTime.parse(value.contains('T') ? value : '${value}Z')
@@ -83,7 +96,8 @@ Future<String?> ask(BuildContext context, String label) async {
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: Text(label),
+        title: _dismissibleTitle(c, label),
+        titlePadding: _dismissibleTitlePadding,
         scrollable: true,
         content: SizedBox(
           width: 420,
@@ -95,10 +109,6 @@ Future<String?> ask(BuildContext context, String label) async {
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Back'),
-          ),
           FilledButton(
             style: cancel
                 ? FilledButton.styleFrom(backgroundColor: danger)
@@ -137,20 +147,45 @@ class _Session extends State<CommunityServiceApp> {
   }
 
   Future<void> restore() async {
+    Data? cachedProfile;
     try {
-      if (widget.restore) api.token = await vault.read(key: key);
-      if (api.token != null) user = await api.call('/me');
+      if (widget.restore) {
+        final saved = await vault.read(key: key);
+        if (saved != null && saved.startsWith('{')) {
+          final session = jsonDecode(saved) as Data;
+          api.token = session['token'];
+          cachedProfile = session['profile'];
+        } else {
+          api.token = saved;
+        }
+      }
+      if (api.token != null) {
+        user = await api.call('/me', timeout: const Duration(seconds: 8));
+        if (widget.restore) await saveSession(user!);
+      }
+    } on ApiFailure catch (e) {
+      if (api.token != null && cachedProfile != null && e.canRetry) {
+        user = cachedProfile;
+      } else if (api.token != null) {
+        error = e.toString();
+      }
     } catch (e) {
-      if (api.token != null) error = e.toString();
+      if (api.token != null && user == null) error = e.toString();
     }
     if (mounted) setState(() => loading = false);
   }
 
   Future<void> login(Data result) async {
-    if (widget.restore) await vault.write(key: key, value: result['token']);
     api.token = result['token'];
-    if (mounted) setState(() => user = result);
+    final profile = {...result}..remove('token');
+    if (widget.restore) await saveSession(profile);
+    if (mounted) setState(() => user = profile);
   }
+
+  Future<void> saveSession(Data profile) => vault.write(
+    key: key,
+    value: jsonEncode({'token': api.token, 'profile': profile}),
+  );
 
   Future<void> clear() async {
     api.token = null;
@@ -198,7 +233,13 @@ class _Session extends State<CommunityServiceApp> {
           )
         : user == null
         ? SignIn(api, login)
-        : Home(api, user!, clear, key: ValueKey(user!['id'])),
+        : Home(
+            api,
+            user!,
+            clear,
+            useDeviceServices: widget.restore,
+            key: ValueKey(user!['id']),
+          ),
   );
 }
 
@@ -211,6 +252,8 @@ class SignIn extends StatefulWidget {
 }
 
 class _SignIn extends State<SignIn> {
+  static const _accent = Color(0xff253d8a);
+  static const _brandOverlay = Color(0x80000000);
   bool register = false, busy = false, show = false;
   String email = '', password = '', name = '', error = '', welcome = '';
   Future<void> submit() async {
@@ -245,8 +288,210 @@ class _SignIn extends State<SignIn> {
     }
   }
 
+  Widget _formPanel() => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          register ? 'Create your account' : 'Welcome back',
+          style: titleStyle.copyWith(fontSize: 24),
+        ),
+        const SizedBox(height: 18),
+        if (register)
+          KeyedSubtree(
+            key: const ValueKey('name'),
+            child: field(
+              'Full name',
+              (v) => name = v,
+              initial: name,
+              icon: Icons.person_outline,
+            ),
+          ),
+        KeyedSubtree(
+          key: const ValueKey('email'),
+          child: field(
+            'Email',
+            (v) => email = v,
+            initial: email,
+            icon: Icons.mail_outline,
+          ),
+        ),
+        KeyedSubtree(
+          key: const ValueKey('password'),
+          child: field(
+            'Password',
+            (v) => password = v,
+            secret: !show,
+            icon: Icons.lock_outline,
+            initial: password,
+            suffix: IconButton(
+              tooltip: show ? 'Hide password' : 'Show password',
+              onPressed: () => setState(() => show = !show),
+              icon: Icon(show ? Icons.visibility : Icons.visibility_off),
+            ),
+          ),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: _accent,
+            shape: const StadiumBorder(),
+          ),
+          onPressed: busy ? null : submit,
+          child: Text(
+            busy
+                ? 'Please wait…'
+                : register
+                ? 'Register'
+                : 'Sign in',
+          ),
+        ),
+        if (error.isNotEmpty) ...[const SizedBox(height: 10), problem(error)],
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: _accent),
+          onPressed: busy
+              ? null
+              : () => setState(() {
+                  register = !register;
+                  error = '';
+                }),
+          child: Text(register ? 'Back to sign in' : 'Create account'),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'For help resetting your password, contact community management.',
+          style: secondary,
+          textAlign: TextAlign.center,
+        ),
+      ],
+    ),
+  );
+
+  Widget _photoBrand() => ColoredBox(
+    color: _brandOverlay,
+    child: SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            mark(42),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'MyHanns',
+                    style: titleStyle.copyWith(
+                      color: Colors.white,
+                      fontSize: 23,
+                    ),
+                  ),
+                  const Text(
+                    'Resident services',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _photoAndForm(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final statusBarHeight = MediaQuery.paddingOf(context).top;
+    final photoHeight = (height * (register ? .45 : .53)).clamp(195.0, 560.0);
+    const overlap = 22.0;
+    final restingFormTop = photoHeight - overlap;
+    final fieldAreaHeight = MediaQuery.textScalerOf(context)
+        .scale(register ? 286 : 216);
+    final formTop = math.max(
+      statusBarHeight,
+      keyboardInset == 0
+          ? restingFormTop
+          : math.min(
+              restingFormTop - keyboardInset * .72,
+              height - keyboardInset - fieldAreaHeight,
+            ),
+    );
+    final theme = Theme.of(context);
+    const outline = OutlineInputBorder(
+      borderRadius: BorderRadius.all(Radius.circular(22)),
+      borderSide: BorderSide(color: Color(0xff93a2bd)),
+    );
+    return Stack(
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: formTop + overlap,
+          child: ColoredBox(
+            color: _accent,
+            child: Image.asset(
+              signInPhoto,
+              fit: BoxFit.cover,
+              alignment: Alignment.bottomCenter,
+              filterQuality: FilterQuality.high,
+              excludeFromSemantics: true,
+            ),
+          ),
+        ),
+        if (keyboardInset == 0)
+          Positioned(top: 0, left: 0, right: 0, child: _photoBrand())
+        else if (statusBarHeight > 0)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: statusBarHeight,
+            child: const ColoredBox(color: _brandOverlay),
+          ),
+        Padding(
+          padding: EdgeInsets.only(top: formTop),
+          child: Material(
+            color: Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            child: SafeArea(
+              top: false,
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Theme(
+                    data: theme.copyWith(
+                      inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+                        border: outline,
+                        enabledBorder: outline,
+                        focusedBorder: outline.copyWith(
+                          borderSide: const BorderSide(
+                            color: _accent,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: _formPanel(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.white,
     body: working(
       busy
           ? (welcome.isEmpty
@@ -254,110 +499,17 @@ class _SignIn extends State<SignIn> {
                 : welcome)
           : null,
       full: true,
-      Container(
-        decoration: sky,
+      AnnotatedRegion<SystemUiOverlayStyle>(
+        value: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          statusBarBrightness: Brightness.dark,
+        ),
         child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(22),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(child: mark(80)),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'MyHanns',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -.8,
-                      ),
-                    ),
-                    const Text(
-                      'Resident services',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70, fontSize: 16),
-                    ),
-                    const SizedBox(height: 28),
-                    panel([
-                      Text(
-                        register ? 'Create your account' : 'Welcome back',
-                        style: titleStyle.copyWith(fontSize: 24),
-                      ),
-                      const SizedBox(height: 22),
-                      if (register)
-                        KeyedSubtree(
-                          key: const ValueKey('name'),
-                          child: field(
-                            'Full name',
-                            (v) => name = v,
-                            initial: name,
-                            icon: Icons.person_outline,
-                          ),
-                        ),
-                      KeyedSubtree(
-                        key: const ValueKey('email'),
-                        child: field(
-                          'Email',
-                          (v) => email = v,
-                          initial: email,
-                          icon: Icons.mail_outline,
-                        ),
-                      ),
-                      KeyedSubtree(
-                        key: const ValueKey('password'),
-                        child: field(
-                          'Password',
-                          (v) => password = v,
-                          secret: !show,
-                          icon: Icons.lock_outline,
-                          initial: password,
-                          suffix: IconButton(
-                            tooltip: show ? 'Hide password' : 'Show password',
-                            onPressed: () => setState(() => show = !show),
-                            icon: Icon(
-                              show ? Icons.visibility_off : Icons.visibility,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (error.isNotEmpty) problem(error),
-                      FilledButton(
-                        onPressed: busy ? null : submit,
-                        child: Text(
-                          busy
-                              ? 'Please wait…'
-                              : register
-                              ? 'Register'
-                              : 'Sign in',
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: busy
-                            ? null
-                            : () => setState(() {
-                                register = !register;
-                                error = '';
-                              }),
-                        child: Text(
-                          register ? 'Back to sign in' : 'Create account',
-                        ),
-                      ),
-                    ]),
-                    const Text(
-                      style: TextStyle(color: Colors.white70, height: 1.45),
-                      'For help resetting your password, contact community management.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          top: false,
+          left: false,
+          right: false,
+          child: SingleChildScrollView(child: _photoAndForm(context)),
         ),
       ),
     ),

@@ -13,9 +13,10 @@ import PhotoViewer from '../components/PhotoViewer';
 import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
 import StatusStepper from '../components/StatusStepper';
+import TicketMap from '../components/TicketMap';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
-import type { AssignPayload, EditTicketPayload, Priority, TicketBundle, TicketRequest, User } from '../models';
+import type { AssignPayload, Category, Priority, TicketBundle, TicketRequest, User } from '../models';
 import { toast, withProgress } from '../util';
 
 function pad(n: number) {
@@ -45,6 +46,12 @@ const REQ_LABEL: Record<string, string> = {
   cancel: 'cancellation',
 };
 
+const HISTORY_EVENT_ICONS: Record<string, string> = {
+  'Repair confirmed': 'fa-circle-check',
+  'Repair automatically confirmed': 'fa-circle-check',
+  'Feedback received': 'fa-star',
+};
+
 export default function TicketDetailPage() {
   const [ask, confirmation] = useConfirmation();
   const { api, sandbox } = useWorkspace();
@@ -57,6 +64,7 @@ export default function TicketDetailPage() {
 
   const [bundle, setBundle] = useState<TicketBundle | null>(null);
   const [staff, setStaff] = useState<User[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -110,12 +118,11 @@ export default function TicketDetailPage() {
 
   useEffect(() => {
     void api.listStaff().then(setStaff).catch(() => undefined);
+    void api.listCategories().then(setCategories).catch(() => undefined);
   }, [api]);
 
   const ticket = bundle?.ticket;
-  const slaHours = ticket?.category_code
-    ? { lighting: 48, garbage: 24, facility: 72, noise: 48 }[ticket.category_code] ?? 48
-    : 48;
+  const slaHours = ticket?.sla_hours ?? categories.find(category => category.id === ticket?.category_id)?.sla_hours ?? 48;
 
   const run = async (fn: () => Promise<TicketBundle>, okMsg: string) => {
     generation.current++;
@@ -140,29 +147,13 @@ export default function TicketDetailPage() {
   const [assignDue, setAssignDue] = useState('');
   const [assignNote, setAssignNote] = useState('');
 
-  const openAssign = () => {
-    if (ticket) {
-      setAssigneeId(ticket.assignee_id ?? staff.find((member) => member.duty_status === 'on_duty')?.id ?? '');
-      setAssignPriority(ticket.priority);
-      setAssignDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
-    }
-    setDialog('assign');
-  };
-
-  // ---- admin edit dialog state (assignee + target + priority + note) ----
-  const [editAssignee, setEditAssignee] = useState<number | ''>('');
-  const [editDue, setEditDue] = useState('');
-  const [editPriority, setEditPriority] = useState<Priority>('normal');
-  const [editNote, setEditNote] = useState('');
-
-  const openEdit = () => {
-    if (ticket) {
-      setEditAssignee(ticket.assignee_id ?? staff.find((member) => member.duty_status === 'on_duty')?.id ?? '');
-      setEditPriority(ticket.priority);
-      setEditDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
-      setEditNote('');
-    }
-    setDialog('edit');
+  const openAssignment = (mode: 'assign' | 'edit') => {
+    if (!ticket) return;
+    setAssigneeId(ticket.assignee_id ?? staff.find(member => member.duty_status === 'on_duty')?.id ?? '');
+    setAssignPriority(ticket.priority);
+    setAssignDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
+    setAssignNote('');
+    setDialog(mode);
   };
 
   // ---- complete dialog state ----
@@ -260,7 +251,7 @@ export default function TicketDetailPage() {
           <div className="action-row">
             {ticket.status === 'pending' && (
               <>
-                <button className="btn btn--primary" disabled={busy} onClick={openEdit}>
+                <button className="btn btn--primary" disabled={busy} onClick={() => openAssignment('edit')}>
                   <i className="fa-solid fa-user-pen" aria-hidden="true" />
                   {ticket.assignee_id ? 'Edit assignment' : 'Assign staff'}
                 </button>
@@ -285,7 +276,7 @@ export default function TicketDetailPage() {
             )}
             {ticket.status === 'accepted' && (
               <>
-                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
+                <button className="btn btn--primary" disabled={busy} onClick={() => openAssignment('assign')}>
                   <i className="fa-solid fa-user-gear" aria-hidden="true" />
                   Edit assignment
                 </button>
@@ -310,7 +301,7 @@ export default function TicketDetailPage() {
             )}
             {ticket.status === 'in_progress' && (
               <>
-                <button className="btn btn--primary" disabled={busy} onClick={openAssign}>
+                <button className="btn btn--primary" disabled={busy} onClick={() => openAssignment('assign')}>
                   <i className="fa-solid fa-user-gear" aria-hidden="true" />
                   Edit assignment
                 </button>
@@ -385,21 +376,16 @@ export default function TicketDetailPage() {
           </div>
         )}
 
-        <p style={{ color: 'var(--ink-soft)', margin: '10px 0 0' }}>
-          {isAdmin
-            ? 'Changes appear in the resident’s ticket history.'
-            : 'Admin approval is required for co-workers, extensions, reassignment, rejection and cancellation.'}
-        </p>
       </div>
 
       )}
       {ticket.work_tasks && ticket.work_tasks.length > 0 && <div className="card" style={{ marginTop: 16 }}><h2>Work plan</h2><div className="work-task-list">{ticket.work_tasks.map((task) => <div key={task.id} className={`work-task${task.task_status === 'blocked' ? ' is-blocked' : ''}`}><span><b>{task.sequence_no}. {task.task_label}</b><small style={{ display: 'block', color: 'var(--ink-soft)' }}>{task.assignee_name || 'Awaiting assignment'}{task.blocked_by_task_id ? ' · waiting for prerequisite' : ''}</small></span><span className={`badge badge--${task.task_status === 'completed' ? 'completed' : task.task_status === 'blocked' ? 'rejected' : task.task_status === 'in_progress' ? 'in_progress' : 'pending'}`}>{task.task_status.replace('_', ' ')}</span></div>)}</div></div>}
 
-      <div className="grid-2" style={{ marginTop: 16 }}>
+      <div className="grid-2 ticket-detail-columns" style={{ marginTop: 16 }}>
         <div>
           <div className="card">
             <h2>Report</h2>
-            <dl className="dl">
+            <dl className="dl report-details">
               <dt>Resident</dt>
               <dd>{ticket.resident_name}</dd>
               <dt>Category</dt>
@@ -413,7 +399,9 @@ export default function TicketDetailPage() {
               <dt>Reported at</dt>
               <dd>{displayTime(ticket.created_at)}</dd>
               <dt>Location</dt>
-              <dd>{ticket.location_desc}</dd>
+              <dd>
+                <TicketMap key={ticket.id} location={ticket.location_desc} lat={ticket.lat} lng={ticket.lng} />
+              </dd>
               <dt>Description</dt>
               <dd>{ticket.description ?? '—'}</dd>
             </dl>
@@ -488,13 +476,9 @@ export default function TicketDetailPage() {
             {ticket.photo_urls.length ? (
               <div className="photo-strip">
                 {ticket.photo_urls.map((u, i) => (
-                  <img
-                    key={i}
-                    className="ph"
-                    src={u}
-                    alt={`site photo ${i + 1}`}
-                    onClick={() => setViewerPhoto(u)}
-                  />
+                  <button key={i} type="button" className="photo-open" aria-label={`Open site photo ${i + 1}`} onClick={() => setViewerPhoto(u)}>
+                    <img className="ph" src={u} alt="" />
+                  </button>
                 ))}
               </div>
             ) : (
@@ -505,29 +489,40 @@ export default function TicketDetailPage() {
           <div className="card">
             <h2>Status history</h2>
             <ul className="timeline">
-              {bundle.logs.map((l) => (
-                <li key={l.id}>
-                  <div className="t-head">
-                    {l.from_status ? (
-                      <StatusBadge status={l.from_status} />
-                    ) : (
-                      <span className="badge badge--cancelled">new</span>
-                    )}
-                    <span style={{ color: 'var(--ink-faint)' }}>→</span>
-                    <StatusBadge status={l.to_status} />
-                    <span className="t-when">{displayTime(l.created_at)}</span>
-                  </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 2 }}>by {l.actor_name}</div>
-                  {l.note && <div className="t-note">{l.note}</div>}
-                  {l.photo_urls && l.photo_urls.length > 0 && (
-                    <div className="t-photos">
-                      {l.photo_urls.map((u, i) => (
-                        <img key={i} src={u} alt={`log photo ${i + 1}`} onClick={() => setViewerPhoto(u)} />
-                      ))}
+              {bundle.logs.map(log => {
+                const sameStatus = log.from_status === log.to_status;
+                const note = log.note?.trim();
+                return (
+                  <li key={log.id}>
+                    <div className="t-head">
+                      {sameStatus ? (
+                        <span className="badge t-event">
+                          <i className={`fa-solid ${HISTORY_EVENT_ICONS[note ?? ''] ?? 'fa-circle-info'}`} aria-hidden="true" />
+                          <span>{note || 'Ticket updated'}</span>
+                        </span>
+                      ) : (
+                        <>
+                          {log.from_status ? <StatusBadge status={log.from_status} /> :
+                            <span className="badge badge--cancelled">new</span>}
+                          <span className="t-arrow" aria-hidden="true">→</span>
+                          <StatusBadge status={log.to_status} />
+                        </>
+                      )}
                     </div>
-                  )}
-                </li>
-              ))}
+                    <div className="t-meta">{log.actor_name} · {displayTime(log.created_at)}</div>
+                    {!sameStatus && note && <div className="t-note">{note}</div>}
+                    {!!log.photo_urls?.length && (
+                      <div className="t-photos">
+                        {log.photo_urls.map((url, index) => (
+                          <button key={index} type="button" className="photo-open" aria-label={`Open history photo ${index + 1}`} onClick={() => setViewerPhoto(url)}>
+                            <img src={url} alt="" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>
@@ -592,131 +587,43 @@ export default function TicketDetailPage() {
 
       {/* ---------- dialogs ---------- */}
 
-      {dialog === 'assign' && (
-        <Modal busy={busy} title="Assign / adjust ticket" onClose={() => setDialog(null)}>
+      {(dialog === 'assign' || dialog === 'edit') && (
+        <Modal busy={busy}
+          title={dialog === 'assign' ? 'Assign / adjust ticket' : ticket.assignee_id ? 'Edit assignment' : 'Assign staff'}
+          onClose={() => setDialog(null)}>
           <div className="field">
-            <span className="lbl">Assignee</span>
-            <Dropdown
-              value={assigneeId}
-              onChange={(v) => setAssigneeId(v)}
-              ariaLabel="Assignee"
-              options={staffOptions}
-            />
+            <span className="lbl">{dialog === 'assign' ? 'Assignee' : 'Responsible staff'}</span>
+            <Dropdown value={assigneeId} onChange={setAssigneeId}
+              ariaLabel={dialog === 'assign' ? 'Assignee' : 'Responsible staff'} options={staffOptions} />
           </div>
           <div className="field">
             <span className="lbl">Priority</span>
-            <Dropdown
-              value={assignPriority}
-              onChange={(v) => setAssignPriority(v as Priority)}
-              ariaLabel="Priority"
-              options={priorityOptions}
-            />
+            <Dropdown value={assignPriority} onChange={setAssignPriority} ariaLabel="Priority" options={priorityOptions} />
           </div>
-          <div className="field">
+          <label className="field">
             <span className="lbl">Target completion (default SLA: {slaHours} h)</span>
-            <input
-              type="datetime-local"
-              value={assignDue}
-              onChange={(e) => setAssignDue(e.target.value)}
-            />
-          </div>
-          <div className="field">
+            <input type="datetime-local" value={assignDue} onChange={event => setAssignDue(event.target.value)} />
+          </label>
+          <label className="field">
             <span className="lbl">Note (optional)</span>
-            <textarea
-              value={assignNote}
-              onChange={(e) => setAssignNote(e.target.value)}
-              placeholder="e.g. bring a spare LED panel…"
-            />
-          </div>
+            <textarea value={assignNote} onChange={event => setAssignNote(event.target.value)}
+              placeholder={dialog === 'assign' ? 'e.g. bring a spare LED panel…' : 'Why this change, instructions for the new staff…'} />
+          </label>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-            <button
-              className="btn btn--primary"
-              disabled={busy || !assigneeId || !assignDue}
-              onClick={() =>
-                void run(
-                  () =>
-                    api.assignTicket(ticket.id, {
-                      assignee_id: Number(assigneeId),
-                      priority: assignPriority,
-                      due_at: fromLocalInput(assignDue),
-                      note: assignNote.trim() || undefined,
-                    } satisfies AssignPayload),
-                  'Ticket assigned.',
-                )
-              }
-            >
-              <i className="fa-solid fa-user-gear" aria-hidden="true" />
-              Assign
-            </button>
-          </div>
-        </Modal>
-      )}
-
-      {dialog === 'edit' && (
-        <Modal busy={busy} title={ticket.assignee_id ? 'Edit assignment' : 'Assign staff'} onClose={() => setDialog(null)}>
-          <div className="info-banner">
-            Change the responsible staff, the target completion, the priority — the note goes into the
-            status history.
-          </div>
-          <div className="field">
-            <span className="lbl">Responsible staff</span>
-            <Dropdown
-              value={editAssignee}
-              onChange={(v) => setEditAssignee(v)}
-              ariaLabel="Responsible staff"
-              options={staffOptions}
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Priority</span>
-            <Dropdown
-              value={editPriority}
-              onChange={(v) => setEditPriority(v as Priority)}
-              ariaLabel="Priority"
-              options={priorityOptions}
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Target completion</span>
-            <input
-              type="datetime-local"
-              value={editDue}
-              onChange={(e) => setEditDue(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <span className="lbl">Note (optional, into status history)</span>
-            <textarea
-              value={editNote}
-              onChange={(e) => setEditNote(e.target.value)}
-              placeholder="Why this change, instructions for the new staff…"
-            />
-          </div>
-          <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
-            <button
-              className="btn btn--primary"
-              disabled={busy || !editAssignee || !editDue}
-              onClick={() =>
-                void run(
-                  () =>
-                    api.editTicket(ticket.id, {
-                      assignee_id: Number(editAssignee),
-                      priority: editPriority,
-                      due_at: fromLocalInput(editDue),
-                      note: editNote.trim() || undefined,
-                    } satisfies EditTicketPayload),
-                  'Ticket edited.',
-                )
-              }
-            >
-              <i className="fa-solid fa-floppy-disk" aria-hidden="true" />
-              Save changes
+            <button className="btn btn--primary" disabled={busy || !assigneeId || !assignDue} onClick={() => {
+              const payload: AssignPayload = {
+                assignee_id: Number(assigneeId),
+                priority: assignPriority,
+                due_at: ticket.due_at && toLocalInput(ticket.due_at) === assignDue
+                  ? ticket.due_at
+                  : fromLocalInput(assignDue),
+                note: assignNote.trim() || undefined,
+              };
+              if (dialog === 'assign') void run(() => api.assignTicket(ticket.id, payload), 'Ticket assigned.');
+              else void run(() => api.editTicket(ticket.id, payload), 'Ticket edited.');
+            }}>
+              <i className={dialog === 'assign' ? 'fa-solid fa-user-gear' : 'fa-solid fa-floppy-disk'} aria-hidden="true" />
+              {dialog === 'assign' ? 'Assign' : 'Save changes'}
             </button>
           </div>
         </Modal>
@@ -729,9 +636,6 @@ export default function TicketDetailPage() {
             can accept it from their Ticket Pool.
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--primary"
               disabled={busy}
@@ -772,9 +676,6 @@ export default function TicketDetailPage() {
             </div>
           )}
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--ok"
               disabled={busy || !completePhotos.length}
@@ -839,9 +740,6 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--danger"
               disabled={busy || !rejectReason.trim()}
@@ -881,9 +779,6 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--primary"
               disabled={busy || !moreTimeDue}
@@ -921,9 +816,6 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--primary"
               disabled={busy || !reassignReason.trim()}
@@ -953,9 +845,6 @@ export default function TicketDetailPage() {
             />
           </div>
           <div className="modal-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => setDialog(null)}>
-              Cancel
-            </button>
             <button
               className="btn btn--danger"
               disabled={busy || !cancelReason.trim()}

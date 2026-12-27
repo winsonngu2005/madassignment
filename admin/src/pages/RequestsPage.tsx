@@ -83,7 +83,6 @@ export default function RequestsPage() {
             Staff Requests
             <span className="mock-flag">{rows.length} pending</span>
           </h1>
-          <p>Staff asking for help: rejections, co-workers, extensions, reassignment or cancellation.</p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" disabled={loading || !!decision} aria-busy={loading} onClick={() => void reload(true)} title="Refresh">

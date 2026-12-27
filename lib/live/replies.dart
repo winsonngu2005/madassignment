@@ -14,13 +14,21 @@ class _ReplySheet extends StatefulWidget {
   final Data post, user;
   final List<Data> replies;
   final ResidentApi api;
-  const _ReplySheet(this.post, this.user, this.replies, this.api);
+  final Widget Function(Data, VoidCallback) moderation;
+  const _ReplySheet(
+    this.post,
+    this.user,
+    this.replies,
+    this.api,
+    this.moderation,
+  );
   @override
   State<_ReplySheet> createState() => _ReplySheetState();
 }
 
 class _ReplySheetState extends State<_ReplySheet> {
   final text = TextEditingController();
+  late final replies = [...widget.replies];
   bool sending = false;
   String error = '';
   @override
@@ -93,12 +101,19 @@ class _ReplySheetState extends State<_ReplySheet> {
             ],
           ),
         ),
+        if (!author)
+          widget.moderation(data, () {
+            if (mounted)
+              setState(
+                () => replies.removeWhere((reply) => reply['id'] == data['id']),
+              );
+          }),
       ],
     ),
   );
   @override
   Widget build(BuildContext context) {
-    final count = widget.replies.length;
+    final count = replies.length;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final available = math.max(
       0.0,
@@ -179,7 +194,7 @@ class _ReplySheetState extends State<_ReplySheet> {
                             textAlign: TextAlign.center,
                           ),
                         ),
-                      for (final reply in widget.replies) comment(reply),
+                      for (final reply in replies) comment(reply),
                     ],
                   ),
                 ),
@@ -221,7 +236,6 @@ class _ReplySheetState extends State<_ReplySheet> {
                         child: TextField(
                           style: const TextStyle(fontSize: 17),
                           controller: text,
-                          autofocus: true,
                           readOnly: sending,
                           minLines: 1,
                           maxLines: compact ? 1 : 3,

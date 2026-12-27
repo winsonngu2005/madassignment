@@ -4,6 +4,9 @@ import type { EChartsOption } from 'echarts';
 import { USE_MOCK } from '../api';
 import { useWorkspace } from '../api/workspace';
 import Chart from '../components/Chart';
+import AnimatedNumber from '../components/AnimatedNumber';
+import SlidingTabs from '../components/SlidingTabs';
+import TicketDistribution from '../components/TicketDistribution';
 import { reportTrend, TREND_DAYS } from '../api/stats';
 import type { Stats, StatsTrendPoint } from '../models';
 import { useNavigate } from 'react-router-dom';
@@ -156,13 +159,12 @@ export default function StatisticsPage() {
 
   return (
     <>
-      <div className="page-head">
+      <div className="page-head dashboard-heading">
         <div className="left">
           <h1>
             Admin Dashboard
             <span className="mock-flag">{sandbox || USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span>
           </h1>
-          <p>Overdue counts include accepted and in-progress tickets past their deadline.</p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" onClick={printReport} title="Print the statistics report">
@@ -179,39 +181,41 @@ export default function StatisticsPage() {
       </div>
       <div className="kpi-grid">
         <button className="kpi dashboard-shortcut" onClick={() => navigate('/tickets')}>
-          <div className="n">{s.total}</div>
+          <div className="n"><AnimatedNumber value={s.total} /></div>
           <div className="l"><i className="fa-solid fa-inbox" aria-hidden="true" /> Total tickets</div>
           <b className="dashboard-prompt">View Total tickets →</b>
         </button>
         <button className="kpi kpi--warn dashboard-shortcut" onClick={() => navigate('/tickets?status=pending')}>
-          <div className="n">{s.pending}</div>
+          <div className="n"><AnimatedNumber value={s.pending} /></div>
           <div className="l"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Pending</div>
           <b className="dashboard-prompt">View Pending tickets →</b>
         </button>
         <button className="kpi dashboard-shortcut" onClick={() => navigate('/tickets?status=in_progress')}>
-          <div className="n">{s.in_progress}</div>
+          <div className="n"><AnimatedNumber value={s.in_progress} /></div>
           <div className="l"><i className="fa-solid fa-gears" aria-hidden="true" /> In progress</div>
           <b className="dashboard-prompt">View In Progress tickets →</b>
         </button>
         <button className="kpi kpi--ok dashboard-shortcut" onClick={() => navigate('/tickets?tab=completed')}>
-          <div className="n">{s.completed}</div>
+          <div className="n"><AnimatedNumber value={s.completed} /></div>
           <div className="l"><i className="fa-solid fa-circle-check" aria-hidden="true" /> Completed</div>
           <b className="dashboard-prompt">View Completed tickets →</b>
         </button>
         <button className="kpi kpi--danger dashboard-shortcut" onClick={() => navigate('/tickets?due=overdue')}>
-          <div className="n">{s.overdue}</div>
+          <div className="n"><AnimatedNumber value={s.overdue} /></div>
           <div className="l"><i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Overdue</div>
           <b className="dashboard-prompt">View Overdue tickets →</b>
         </button>
-        <button className="kpi" onClick={() => navigate('/tickets?status=accepted')}>
-          <div className="n">{s.accepted}</div><div className="l"><i className="fa-solid fa-user-check" /> Accepted</div>
+        <button className="kpi dashboard-shortcut" onClick={() => navigate('/tickets?status=accepted')}>
+          <div className="n"><AnimatedNumber value={s.accepted} /></div>
+          <div className="l"><i className="fa-solid fa-user-check" aria-hidden="true" /> Accepted</div>
+          <b className="dashboard-prompt">View Accepted tickets →</b>
         </button>
         <div className="kpi">
-          <div className="n">{s.avg_hours_all ?? '—'}</div>
+          <div className="n">{s.avg_hours_all == null ? '—' : <AnimatedNumber value={s.avg_hours_all} precision={1} />}</div>
           <div className="l"><i className="fa-solid fa-clock" aria-hidden="true" /> Avg handling time (h)</div>
         </div>
         <div className="kpi">
-          <div className="n">{s.avg_stars ?? '—'} {s.avg_stars ? '/ 5' : ''}</div>
+          <div className="n">{s.avg_stars == null ? '—' : <AnimatedNumber value={s.avg_stars} precision={1} />} {s.avg_stars ? '/ 5' : ''}</div>
           <div className="l"><i className="fa-solid fa-star" aria-hidden="true" /> Avg resident rating</div>
         </div>
       </div>
@@ -224,12 +228,12 @@ export default function StatisticsPage() {
               {trend.length > 0 && <>{totalReports} {totalReports === 1 ? 'report' : 'reports'} · {trend[0].date} – {trend[trend.length - 1].date}</>}
             </div>
           </div>
-          <div className="trend-ranges" role="group" aria-label="Report date range">
+          <SlidingTabs className="trend-ranges" label="Report date range">
             {TREND_DAYS.map(range => (
               <button key={range} type="button" aria-pressed={days === range}
                 onClick={() => setDays(range)}>{range} days</button>
             ))}
-          </div>
+          </SlidingTabs>
         </div>
         {needsHistory && !history ? (
           historyError ? <div className="err-box" role="alert">{historyError}</div>
@@ -238,11 +242,12 @@ export default function StatisticsPage() {
           <div className="trend-empty">
             <i className="fa-regular fa-calendar" aria-hidden="true" />
             <strong>No tickets reported in the last {days} days</strong>
-            <span>Only newly submitted tickets count here. Updates to older tickets are excluded.</span>
             {days < 90 && <button type="button" className="btn btn--ghost" onClick={() => setDays(90)}>Show last 90 days</button>}
           </div>
         ) : <Chart option={trendOption} height={290} />}
       </div>
+
+      <TicketDistribution points={stats.locations ?? []} />
 
       <div className="category-charts">
         <div className="card chart-card" style={{ marginTop: 0 }}>

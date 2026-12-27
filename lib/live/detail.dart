@@ -1,5 +1,212 @@
 part of 'resident.dart';
 
+const _reportStages = [
+  ('new', 'New'),
+  ('pending', 'Pending'),
+  ('accepted', 'Accepted'),
+  ('in_progress', 'In progress'),
+  ('completed', 'Completed'),
+];
+
+class _CurrentStagePulse extends StatefulWidget {
+  final Widget child;
+  const _CurrentStagePulse({required this.child});
+
+  @override
+  State<_CurrentStagePulse> createState() => _CurrentStagePulseState();
+}
+
+class _CurrentStagePulseState extends State<_CurrentStagePulse>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  )..repeat(reverse: true);
+  late final _scale = _controller.drive(
+    Tween<double>(
+      begin: .96,
+      end: 1.2,
+    ).chain(CurveTween(curve: Curves.easeInOutSine)),
+  );
+
+  @override
+  Widget build(BuildContext context) => ScaleTransition(
+    key: const ValueKey('current-stage-pulse'),
+    scale: _scale,
+    child: widget.child,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+}
+
+class _ReportTimeline extends StatelessWidget {
+  final Data ticket;
+  final List<Data> logs;
+  const _ReportTimeline({required this.ticket, required this.logs});
+
+  @override
+  Widget build(BuildContext context) {
+    final status = ticket['status'];
+    final isClosed = status == 'rejected' || status == 'cancelled';
+    final changes = <String, Data>{
+      for (final event in logs)
+        if (event['to_status'] is String &&
+            event['to_status'] != event['from_status'])
+          event['to_status']: event,
+    };
+    final priorStatus = changes[status]?['from_status'];
+    final previous = _reportStages.indexWhere(
+      (stage) => stage.$1 == (isClosed ? priorStatus : status),
+    );
+    final reached = previous < 0 ? 1 : previous;
+    final stages = isClosed
+        ? [
+            ..._reportStages.take(reached + 1),
+            (status as String, status == 'rejected' ? 'Rejected' : 'Cancelled'),
+          ]
+        : _reportStages;
+    final current = isClosed ? stages.length - 1 : reached;
+    final dates = <String, String?>{
+      'new': ticket['created_at'],
+      'accepted': ticket['accepted_at'],
+      'completed': ticket['completed_at'],
+      for (final entry in changes.entries) entry.key: entry.value['created_at'],
+    };
+
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final labelScale = MediaQuery.textScalerOf(context).scale(11);
+        final width = math.max(
+          bounds.maxWidth / stages.length,
+          labelScale * 5.2,
+        );
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: width * stages.length,
+            child: Stack(
+              children: [
+                PositionedDirectional(
+                  start: width / 2,
+                  end: width / 2,
+                  top: 13,
+                  height: 2,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 1; i < stages.length; i++)
+                        Expanded(
+                          child: ColoredBox(color: i <= current ? blue : line),
+                        ),
+                    ],
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final (i, stage) in stages.indexed)
+                      Expanded(
+                        child: _stage(
+                          context,
+                          stage,
+                          current: i == current,
+                          reached: i <= current,
+                          terminal: isClosed && i == current,
+                          date: i <= current ? dates[stage.$1] : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _stage(
+    BuildContext context,
+    (String, String) stage, {
+    required bool current,
+    required bool reached,
+    required bool terminal,
+    required String? date,
+  }) {
+    final label = stage.$2;
+    final paint = terminal ? danger : blue;
+    final description = date == null ? label : '$label · ${localTime(date)}';
+    final dot = Container(
+      height: 22,
+      width: 22,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: current
+            ? paint
+            : reached
+            ? tint
+            : Colors.white,
+        border: Border.all(color: reached ? paint : const Color(0xffa8b7c8)),
+      ),
+      child: current
+          ? Icon(
+              terminal ? Icons.close : Icons.circle,
+              color: Colors.white,
+              size: terminal ? 13 : 7,
+            )
+          : reached
+          ? const Icon(Icons.check, color: blue, size: 13)
+          : null,
+    );
+    return Semantics(
+      key: ValueKey(('report-stage', stage.$1)),
+      label:
+          '$description, ${current
+              ? 'current stage'
+              : reached
+              ? 'reached'
+              : 'upcoming'}',
+      selected: current,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: description,
+        excludeFromSemantics: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 28,
+              child: Center(
+                child:
+                    current &&
+                        !reduced(context) &&
+                        ModalRoute.isCurrentOf(context) != false
+                    ? _CurrentStagePulse(child: dot)
+                    : dot,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: secondary.copyWith(
+                fontSize: 11,
+                color: current ? paint : muted,
+                fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+              ),
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class Detail extends StatefulWidget {
   final ResidentApi api;
   final int id;
@@ -170,21 +377,52 @@ class _Detail extends State<Detail> with LiveUpdates<Detail> {
     ),
   );
   List<Widget> content(Data t) => [
-    panel([
-      Wrap(
-        spacing: 10,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    Container(
+      padding: const EdgeInsets.all(20),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: const BoxDecoration(
+        borderRadius: BorderRadius.all(Radius.circular(24)),
+        gradient: LinearGradient(colors: [navy, Color(0xff204567)]),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(t['ticket_no'], style: secondary),
-          statusTag(t),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                t['ticket_no'],
+                style: secondary.copyWith(color: const Color(0xffdeecfa)),
+              ),
+              statusTag(t),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            t['title'],
+            style: titleStyle.copyWith(fontSize: 27, color: Colors.white),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            "${t['category_name']} · ${capital(t['priority'])} priority",
+            style: secondary.copyWith(color: const Color(0xffdeecfa)),
+          ),
         ],
       ),
-      heading(t['title']),
-      infoLine(
-        Icons.category_outlined,
-        "${t['category_name']} · ${capital(t['priority'])} priority",
+    ),
+    panel([
+      Semantics(
+        container: true,
+        explicitChildNodes: true,
+        label: 'Report timeline',
+        child: _ReportTimeline(
+          ticket: t,
+          logs: (bundle!['logs'] as List).cast<Data>(),
+        ),
       ),
+      const Divider(),
       infoLine(
         Icons.place_outlined,
         "Zone ${t['zone']} · ${t['location_desc']}",
@@ -225,9 +463,12 @@ class _Detail extends State<Detail> with LiveUpdates<Detail> {
             orElse: () => {'photo_urls': []},
           )['photo_urls'],
         ),
-        FilledButton(
-          onPressed: busy ? null : () => load('confirm'),
-          child: const Text('Confirm repair'),
+        _SpringPress(
+          enabled: !busy,
+          child: FilledButton(
+            onPressed: busy ? null : () => load('confirm'),
+            child: const Text('Confirm repair'),
+          ),
         ),
         TextButton(
           onPressed: busy
@@ -258,11 +499,14 @@ class _Detail extends State<Detail> with LiveUpdates<Detail> {
           initial: comment,
           limit: 500,
         ),
-        FilledButton(
-          onPressed: busy || stars == 0
-              ? null
-              : () => load('rate', {'stars': stars, 'comment': comment}),
-          child: const Text('Send rating'),
+        _SpringPress(
+          enabled: !busy && stars > 0,
+          child: FilledButton(
+            onPressed: busy || stars == 0
+                ? null
+                : () => load('rate', {'stars': stars, 'comment': comment}),
+            child: const Text('Send rating'),
+          ),
         ),
       ]),
     if (t['rating'] != null)

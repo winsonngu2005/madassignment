@@ -1,0 +1,9 @@
+{
+  "name": "myhanns/backend",
+  "description": "MyHanns optional Firebase push delivery",
+  "require": {
+    "php": ">=8.2",
+    "ext-curl": "*",
+    "google/auth": "^1.55"
+  }
+}

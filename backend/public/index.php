@@ -50,13 +50,14 @@ function route() {
     if($path==='/admin/categories') return rows('SELECT * FROM categories');
     if(str_starts_with($path,'/admin/')) permit('admin','staff');
     if($method!=='GET') $db->beginTransaction();
+    if($path==='/push-device' && $method==='PUT') return registerPushDevice($digest);
     if(preg_match('~^/admin/(staff|residents)(?:/(\d+)(/duty)?)?$~',$path,$m) || $path==='/me')
         return directoryRoute($m,$digest);
     if(preg_match('~^/(?:admin/)?(?:tickets|requests|counts|media)(?:/|$)~',$path)) return ticketRoute();
     return communityRoute();
 }
 try {
-    foreach(['db','users','tickets','workflow','community'] as $module) require __DIR__."/../src/$module.php";
+    foreach(['db','users','tickets','workflow','community','push'] as $module) require __DIR__."/../src/$module.php";
     $result=route();
     $response=encode(['success'=>true,'message'=>'OK','data'=>$result]);
     if($db->inTransaction()){

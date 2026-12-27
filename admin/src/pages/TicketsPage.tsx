@@ -9,9 +9,11 @@ import Dropdown from '../components/Dropdown';
 import type { DropdownOption } from '../components/Dropdown';
 import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
+import SlidingTabs from '../components/SlidingTabs';
+import { DismissButton } from '../components/Modal';
 import { useAuth } from '../auth';
 import type { Category, Priority, Ticket, TicketStatus, User, Zone } from '../models';
-import { groupOf, needsAssignment } from '../queue';
+import { compareTicketPriority, groupOf, needsAssignment } from '../queue';
 import { toast, withProgress } from '../util';
 
 type StatusFilter = Exclude<TicketStatus, 'completed'> | '';
@@ -38,7 +40,6 @@ const RATING_OPTIONS: DropdownOption<RatingFilter>[] = [
 
 type SortKey = 'priority' | 'newest' | 'due';
 
-const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export default function TicketsPage() {
@@ -163,10 +164,7 @@ export default function TicketsPage() {
     });
     if (sort === 'newest') list.sort((a, b) => b.created_at.localeCompare(a.created_at));
     else if (sort === 'due') list.sort((a, b) => (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'));
-    else list.sort((a, b) => {
-      const pr = PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority];
-      return pr || b.created_at.localeCompare(a.created_at);
-    });
+    else list.sort(compareTicketPriority);
     return list;
   }, [filtered, status, sort, tab, showCompleted, ratingFilter]);
 
@@ -211,13 +209,6 @@ export default function TicketsPage() {
       <div className="page-head">
         <div className="left">
           <h1>{scope ? 'Unassigned' : 'Ticket Pool'}</h1>
-          <p>
-            {isAdmin
-              ? scope === 'unassigned'
-                ? 'Pending reports that need manual assignment.'
-                : 'Review community issues, prioritise work and assign your team.'
-              : `Tickets you are responsible for${user ? `, ${user.name}` : ''} — plus the public pool.`}
-          </p>
         </div>
         <div className="actions">
           <button className="btn btn--ghost" disabled={loading} aria-busy={loading} onClick={() => void reload(false, true)} title="Refresh">
@@ -228,12 +219,12 @@ export default function TicketsPage() {
       </div>
 
       <div className="card queue">
-        {!scope && <nav className="queue-tabs" aria-label="Ticket groups">
+        {!scope && <SlidingTabs className="queue-tabs" label="Ticket groups">
           {Object.entries({all:'All tickets', open:'Open', completed:'Completed', closed:'Closed'}).map(([key, label]) =>
             <button key={key} aria-pressed={tab === key} onClick={() => update({tab:key, rating:'', status:''})}>
               {label} ({tab === key ? sorted.length : filtered.filter(t => key === 'all' || groupOf(t) === key).length})
             </button>)}
-        </nav>}
+        </SlidingTabs>}
         <div className="queue-tools">
           <div className="search-wrap">
             <i className="fa-solid fa-magnifying-glass" /><input aria-label="Search tickets"
@@ -258,8 +249,10 @@ export default function TicketsPage() {
               </button>
             )}
           </div>
-          <button className="btn btn--ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            <i className="fa-solid fa-filter" /> Filters {filterCount > 0 && `(${filterCount})`} <i className="fa-solid fa-angle-down" />
+          <button type="button" className="btn btn--ghost filter-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+            <i className="fa-solid fa-filter" aria-hidden="true" />
+            <span>Filters{filterCount > 0 && ` (${filterCount})`}</span>
+            <i className="fa-solid fa-angle-down disclosure-arrow" aria-hidden="true" />
           </button>
           <Dropdown
             value={sort}
@@ -330,8 +323,11 @@ export default function TicketsPage() {
         {loading && sorted.length === 0 ? (
           <div className="spinner" role="status">Loading tickets…</div>
         ) : sorted.length === 0 ? (
-          <div className="empty">No matching tickets.
-            {(filterCount > 0 || search) && <button className="btn btn--ghost" onClick={clearFilters}>Clear filters</button>}
+          <div className="empty queue-empty">
+            <span role="status">No matching tickets.</span>
+            {(filterCount > 0 || search) && (
+              <button type="button" className="btn btn--ghost" onClick={clearFilters}>Clear filters</button>
+            )}
           </div>
         ) : (
           <div className="table-wrap">
@@ -353,32 +349,47 @@ export default function TicketsPage() {
               <tbody key={tab}>
                 {sorted.map((t) => (
                   <Fragment key={t.id}>
-                  <tr onClick={() => navigate(`/tickets/${t.id}`, {state:{from:'/tickets?' + params.toString()}})}>
+                  <tr className="ticket-row" onClick={() => navigate(`/tickets/${t.id}`, {state:{from:'/tickets?' + params.toString()}})}>
                     <td className="issue-cell">
                       <button className="issue-link" title={t.location_desc}>
                         {t.admin_attention && <i className="fa-solid fa-triangle-exclamation" aria-label="Admin attention required" />} {t.title}
                       </button>
                       <small title={`Reported ${t.created_at}`}>{t.ticket_no} · {t.category_name}</small>
                     </td>
-                    <td>Zone {t.zone}<small className="place" title={t.location_desc}>{t.location_desc}</small></td>
-                    <td>
+                    <td className="ticket-zone">Zone {t.zone}<small className="place" title={t.location_desc}>{t.location_desc}</small></td>
+                    <td className="ticket-status">
                       {t.acceptance_status === 'awaiting_acceptance' ? <span className="badge badge--completed">Awaiting Acceptance</span> : <StatusBadge status={t.status} />}
                     </td>
-                    <td>
+                    <td className="ticket-priority">
                       <PriorityTag priority={t.priority} />
                     </td>
-                    <td onClick={(event) => event.stopPropagation()}>
+                    <td className="ticket-assignee" onClick={(event) => event.stopPropagation()}>
+                      <span className="ticket-field-label">Assignee</span>
                       {scope === 'unassigned' && isAdmin ? (
                         <Dropdown value={rowEdits[t.id]?.assigneeId ?? t.assignee_id ?? 0} onChange={(id) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], assigneeId: id } }))} ariaLabel={`Assignee for ${t.ticket_no}`} options={[{ value: 0, label: 'None' }, ...staff.filter((member) => member.role === 'staff' && member.duty_status === 'on_duty').map((member) => ({ value: member.id, label: member.name }))]} />
                       ) : t.is_public && !t.assignee_id ? (
                         <span className="badge badge--demo">public pool</span>
                       ) : !t.assignee_id && t.offered_staff_ids?.length ? (
-                        <span className="badge badge--accepted">{user?.role === 'staff' && t.offered_staff_ids.includes(user.id) ? 'Offered to you' : `Offered · ${t.offered_staff_ids.length} staff`}</span>
+                        user?.role === 'staff' && t.offered_staff_ids.includes(user.id) ? (
+                          <span className="badge badge--accepted">Offered to you</span>
+                        ) : (
+                          <>
+                            <span className="badge badge--accepted" title="The system invited eligible staff to accept this ticket.">
+                              {t.offered_staff_ids.length} staff invited
+                            </span>
+                            <small>Waiting for staff to accept</small>
+                          </>
+                        )
                       ) : (
                         t.assignee_name ? <span className="person"><b>{t.assignee_name.split(' ').map(n => n[0]).join('').slice(0,2)}</b>{t.assignee_name}</span> : <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
                       )}
                     </td>
-                    <td className={`mono ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>{scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : <span title={t.due_at ?? ''}>{t.due_at ? new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}) : '—'}</span>}</td>
+                    <td className={`mono ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>
+                      <span className="ticket-field-label">Due</span>
+                      {scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : t.due_at ? (
+                        <span className="ticket-due-value" title={t.due_at}>{new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'})}</span>
+                      ) : <span className="ticket-no-due">—</span>}
+                    </td>
                     {showCompleted && (
                       <td className="ticket-rating">
                         {t.rating ? (
@@ -393,7 +404,7 @@ export default function TicketsPage() {
                         )}
                       </td>
                     )}
-                    <td className="row-actions"><i className="fa-solid fa-chevron-right" /></td>
+                    <td className="row-actions"><i className="fa-solid fa-chevron-right" aria-hidden="true" /></td>
                   </tr>
                   {scope && isAdmin && rowEdits[t.id] && (
                     <tr className="queue-edit">
@@ -401,8 +412,8 @@ export default function TicketsPage() {
                         <div className="table-actions">
                           <span>Unsaved changes</span>
                           <button className="btn btn--sm btn--primary" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'save'} onClick={() => void savePoolRow(t)}>Save</button>
-                          <button className="btn btn--sm" disabled={!!pendingRow} onClick={() => discardEdit(t.id)}>Cancel</button>
                           {(sandbox || USE_MOCK) && <button className="btn btn--sm btn--danger" disabled={!!pendingRow} aria-busy={pendingRow?.id === t.id && pendingRow.action === 'delete'} onClick={() => void deletePoolRow(t)}>Delete</button>}
+                          <DismissButton label="Discard ticket edits" disabled={!!pendingRow} onClose={() => discardEdit(t.id)} />
                         </div>
                       </td>
                     </tr>

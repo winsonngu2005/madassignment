@@ -13,6 +13,24 @@ export async function withProgress<T>(work: Promise<T>): Promise<T> {
 let toastTimer: number | undefined;
 let activeToast: HTMLDivElement | undefined;
 
+function successBadge() {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'toast-mark');
+  svg.setAttribute('focusable', 'false');
+  const ring = document.createElementNS(namespace, 'circle');
+  ring.setAttribute('cx', '12');
+  ring.setAttribute('cy', '12');
+  ring.setAttribute('r', '9.5');
+  ring.setAttribute('pathLength', '1');
+  const check = document.createElementNS(namespace, 'path');
+  check.setAttribute('d', 'M7.6 12l2.9 2.9 5.9-6');
+  check.setAttribute('pathLength', '1');
+  svg.append(ring, check);
+  return svg;
+}
+
 export function toast(message: string, kind: 'ok' | 'err' = 'ok') {
   window.clearTimeout(toastTimer);
   activeToast?.remove();
@@ -20,8 +38,8 @@ export function toast(message: string, kind: 'ok' | 'err' = 'ok') {
   activeToast = el;
   el.className = `toast toast--${kind} toast--show`;
   el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
-  const icon = document.createElement('i');
-  icon.className = `fa-solid fa-circle-${kind === 'ok' ? 'check' : 'exclamation'}`;
+  const icon = kind === 'ok' ? successBadge() : document.createElement('i');
+  if (icon instanceof HTMLElement) icon.className = 'fa-solid fa-circle-exclamation';
   icon.setAttribute('aria-hidden', 'true');
   // An open native dialog sits above the rest of the document.
   const dialog = kind === 'err' && document.querySelector('dialog[open]');
@@ -33,19 +51,6 @@ export function toast(message: string, kind: 'ok' | 'err' = 'ok') {
     el.classList.remove('toast--show');
     toastTimer = window.setTimeout(() => el.remove(), 220);
   }, duration);
-}
-
-export function fmtDateTime(v?: string | null): string {
-  if (!v) return '—';
-  return v;
-}
-
-export function dueLabel(ticket: { due_at?: string | null; status: string }): string {
-  if (!ticket.due_at) return '—';
-  const diff = new Date(ticket.due_at.replace(' ', 'T')).getTime() - Date.now();
-  if (diff < 0) return `${ticket.due_at} (Overdue for ${Math.max(1, Math.floor(Math.abs(diff) / 86_400_000))} days)`;
-  if (diff <= 86_400_000) return `${ticket.due_at} (Almost Overdue)`;
-  return ticket.due_at;
 }
 
 export function mapLink(lat?: number | null, lng?: number | null): string {

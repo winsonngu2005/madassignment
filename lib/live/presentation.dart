@@ -2,8 +2,8 @@ part of 'resident.dart';
 
 const ink = Color(0xff101932),
     muted = Color(0xff52617a),
-    line = Color(0xffdce3ef),
-    tint = Color(0xffedf2ff),
+    line = Color(0xffdce5ee),
+    tint = Color(0xffe8f1fa),
     danger = Color(0xffdc2626);
 const sweepColors = [Color(0xff769dff), Color(0xffac8aff), Color(0xffffafcc)];
 const titleStyle = TextStyle(
@@ -20,7 +20,7 @@ const secondary = TextStyle(
   height: 1.45,
 );
 const cardShape = RoundedRectangleBorder(
-  borderRadius: BorderRadius.all(Radius.circular(14)),
+  borderRadius: BorderRadius.all(Radius.circular(20)),
   side: BorderSide(color: line),
 );
 const sky = BoxDecoration(
@@ -32,13 +32,36 @@ const sky = BoxDecoration(
 );
 bool reduced(BuildContext context) => MediaQuery.disableAnimationsOf(context);
 
+const _dismissibleTitlePadding = EdgeInsetsDirectional.fromSTEB(24, 12, 12, 0);
+
+Widget _dismissibleTitle(
+  BuildContext context,
+  String title, {
+  bool busy = false,
+}) => Row(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    Expanded(
+      child: Padding(
+        padding: const EdgeInsets.only(top: 11),
+        child: Text(title),
+      ),
+    ),
+    IconButton(
+      tooltip: 'Close dialog',
+      onPressed: busy ? null : () => Navigator.pop(context),
+      icon: const Icon(Icons.close),
+    ),
+  ],
+);
+
 ThemeData residentTheme() {
   const shape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(10)),
+    borderRadius: BorderRadius.all(Radius.circular(14)),
   );
   OutlineInputBorder edge(Color color, [double width = 1]) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: color, width: width),
       );
   final base = ThemeData(
@@ -59,8 +82,8 @@ ThemeData residentTheme() {
   return base.copyWith(
     textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
     appBarTheme: const AppBarTheme(
-      backgroundColor: navy,
-      foregroundColor: Colors.white,
+      backgroundColor: canvas,
+      foregroundColor: navy,
       centerTitle: false,
       scrolledUnderElevation: 0,
       titleSpacing: 6,
@@ -69,7 +92,7 @@ ThemeData residentTheme() {
         fontSize: 20,
         fontWeight: FontWeight.bold,
         letterSpacing: -.35,
-        color: Colors.white,
+        color: navy,
       ),
     ),
     cardTheme: const CardThemeData(
@@ -89,20 +112,20 @@ ThemeData residentTheme() {
       actionsPadding: EdgeInsets.fromLTRB(16, 4, 16, 16),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 74,
+      height: 65,
       backgroundColor: Colors.white,
       elevation: 0,
-      indicatorColor: tint,
+      indicatorColor: navy,
       labelTextStyle: WidgetStateProperty.resolveWith(
         (s) => TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: s.contains(WidgetState.selected) ? blue : muted,
+          color: s.contains(WidgetState.selected) ? navy : muted,
         ),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
         (s) => IconThemeData(
-          color: s.contains(WidgetState.selected) ? blue : muted,
+          color: s.contains(WidgetState.selected) ? Colors.white : muted,
         ),
       ),
     ),
@@ -178,7 +201,7 @@ Widget panel(List<Widget> children, {Color color = Colors.white}) => Container(
   padding: const EdgeInsets.all(16),
   decoration: BoxDecoration(
     color: color,
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(20),
     border: Border.all(color: color == navy ? navy : line),
     boxShadow: const [
       BoxShadow(color: Color(0x060e1732), blurRadius: 12, offset: Offset(0, 4)),
@@ -293,11 +316,10 @@ final largeAction = FilledButton.styleFrom(
   iconSize: 24,
 );
 final forumAction = TextButton.styleFrom(
-  minimumSize: const Size(60, 52),
-  padding: const EdgeInsets.symmetric(horizontal: 12),
-  iconSize: 23,
-  textStyle: actionText,
-  backgroundColor: tint,
+  minimumSize: const Size(52, 48),
+  padding: const EdgeInsets.symmetric(horizontal: 10),
+  iconSize: 22,
+  foregroundColor: ink,
 );
 
 Widget mark(double size) => ClipOval(
@@ -518,7 +540,12 @@ Widget working(String? label, Widget child, {bool full = false}) => PopScope(
       ),
       if (label != null)
         Positioned.fill(
-          child: BlockSemantics(child: BrandLoader(label, full: full)),
+          child: BlockSemantics(
+            child: Material(
+              type: MaterialType.transparency,
+              child: BrandLoader(label, full: full),
+            ),
+          ),
         ),
     ],
   ),

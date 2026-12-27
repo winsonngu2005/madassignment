@@ -21,16 +21,22 @@ export default function PhotoViewer({
 
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
+  const viewer = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+    const dialog = viewer.current!;
+    dialog.showModal();
+    closeButton.current?.focus();
+    return () => dialog.close();
+  }, []);
+
+  const close = () => {
+    viewer.current?.close();
+    onClose();
+  };
 
   const clamp = (s: number) => Math.min(MAX, Math.max(MIN, Math.round(s * 100) / 100));
   const zoomIn = () => setScale((s) => clamp(s * 1.25));
@@ -41,6 +47,7 @@ export default function PhotoViewer({
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.target === e.currentTarget || e.button !== 0) return;
     drag.current = { sx: e.clientX, sy: e.clientY, px: pos.x, py: pos.y };
     setDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -55,7 +62,10 @@ export default function PhotoViewer({
   };
 
   return (
-    <div className="viewer-back">
+    <dialog ref={viewer} className="viewer-back" aria-label="Photo preview" onCancel={event => {
+      event.preventDefault();
+      close();
+    }}>
       <div className="viewer-bar">
         <button className="vbtn" onClick={zoomOut} disabled={scale <= MIN} title="Zoom out (min 100% = original size)">
           <i className="fa-solid fa-magnifying-glass-minus" aria-hidden="true" />
@@ -72,7 +82,7 @@ export default function PhotoViewer({
         </a>
         <span className="spacer" />
         <span className="hint">wheel to zoom · drag to pan · min 100%</span>
-        <button className="vbtn vbtn--close" onClick={onClose} title="Close (Esc)">
+        <button ref={closeButton} type="button" className="vbtn vbtn--close" onClick={close} aria-label="Close photo" title="Close photo (Esc)">
           <i className="fa-solid fa-xmark" aria-hidden="true" />
         </button>
       </div>
@@ -85,7 +95,9 @@ export default function PhotoViewer({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onPointerLeave={onPointerUp}
+        onClick={event => { if (event.target === event.currentTarget) close(); }}
       >
         <img
           src={src}
@@ -96,6 +108,6 @@ export default function PhotoViewer({
           }}
         />
       </div>
-    </div>
+    </dialog>
   );
 }

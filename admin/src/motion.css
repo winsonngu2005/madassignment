@@ -4,7 +4,6 @@
   55% { opacity: 1; translate: 0 -3px; }
   100% { opacity: 1; translate: 0 0; }
 }
-@keyframes rail-in { from { opacity: .3; translate: -30px 0; } }
 @keyframes reveal { from { opacity: .1; } }
 @keyframes turn { to { rotate: 1turn; } }
 @keyframes confirm {
@@ -26,6 +25,24 @@
   100% { scale: 1 1; opacity: 0; }
 }
 @keyframes count-down { to { scale: 0 1; } }
+@keyframes draw-toast-stroke { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes draw-toast-check {
+  from { stroke-dashoffset: 1; d: path('M7.6 12.8l2.9 2.1 5.9-5.1'); }
+  to { stroke-dashoffset: 0; d: path('M7.6 12l2.9 2.9 5.9-6'); }
+}
+.toast-mark {
+  flex: 0 0 25px; width: 25px; height: 25px; fill: none; stroke: #89efc9;
+  stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round;
+}
+.animated-number { display: inline-block; font-variant-numeric: tabular-nums; }
+.animated-number .visually-hidden {
+  position: absolute; inline-size: 1px; block-size: 1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+@media print {
+  .animated-number > [aria-hidden] { display: none; }
+  .animated-number .visually-hidden { position: static; inline-size: auto; block-size: auto; clip-path: none; }
+}
 @keyframes welcome-reveal {
   0%, 73% { opacity: 1; }
   100% { opacity: 0; }
@@ -154,7 +171,6 @@ dialog.welcome {
   .welcome-logo::after { animation: turn 1.65s ease-in-out reverse both; }
   .welcome h1 { animation: arrive 1.1s .12s ease-out both; }
   .welcome-track::before { animation: welcome-progress 1.38s ease-in-out both; }
-  .rail { animation: rail-in 1.1s ease-out; }
   .shell > .content { animation: reveal 1s ease-out; }
   .route-sweep {
     display: block; position: fixed; z-index: 85; inset: 0 0 auto;
@@ -174,13 +190,23 @@ dialog.welcome {
   .step.is-current .step__dot { animation: confirm 1.08s ease-out; }
   .toast--show, .saving-status { animation: notify 1.05s ease-out; }
   .toast--show > i { animation: confirm 1.12s .08s ease-out backwards; }
+  .toast--show .toast-mark > * {
+    stroke-dasharray: 1;
+    animation: draw-toast-stroke 250ms 80ms ease-out both;
+  }
+  .toast--show .toast-mark > path {
+    animation-name: draw-toast-check; animation-duration: 185ms; animation-delay: 295ms;
+  }
   .toast--show::after { animation: count-down var(--notice-duration) linear forwards; }
   .spinner { animation: reveal 1s ease-out; }
-  .login-btn, .btn, .sidebar-action, .queue-tabs button, .scenario-grid a {
-    transition: background-color .16s, border-color .16s, color .16s, scale .14s;
+  .login-btn, .btn, .sidebar-action, .dashboard-shortcut, .sliding-tabs button, .scenario-grid a {
+    transition: background-color .16s, border-color .16s, color .16s,
+      scale .32s cubic-bezier(.22,.76,.26,1.46);
   }
-  .btn:active:not(:disabled), .sidebar-action:active:not(:disabled),
-  .queue-tabs button:active, .scenario-grid a:active { scale: .975; }
+  :is(.login-btn, .btn, .sidebar-action, .dashboard-shortcut, .scenario-grid a):active:not(:disabled) {
+    scale: .973;
+    transition: scale .09s ease-out;
+  }
   .login-btn[aria-busy=true] { position: relative; overflow: hidden; }
   .login-btn[aria-busy=true]::after {
     content: '';

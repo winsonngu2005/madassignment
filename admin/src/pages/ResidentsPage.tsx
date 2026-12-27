@@ -1,5 +1,5 @@
 import { useLiveRefresh } from '../api/updates';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { realApi } from '../api/realApi';
 import { USE_MOCK } from '../api/config';
@@ -20,6 +20,7 @@ function Directory({ sandbox }: { sandbox: boolean }) {
   const api = sandbox ? sandboxApi : USE_MOCK ? mockApi : realApi;
   const [rows, setRows] = useState<Resident[]>([]);
   const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState('all');
   const [editor, setEditor] = useState<Resident | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,12 +76,28 @@ function Directory({ sandbox }: { sandbox: boolean }) {
 
   return <>
     <div className="page-head">
-      <div className="left"><h1>Residents</h1><p>Manage resident contacts and review report counts.</p></div>
+      <div className="left"><h1>Residents</h1></div>
       <button className="btn btn--primary" onClick={() => setEditor('new')}><i className="fa-solid fa-user-plus" /> Add resident</button>
     </div>
     <section className="card">
       <div className="resident-tools">
-        <input type="text" aria-label="Search residents" placeholder="Search by name, email or phone" value={query} onChange={e => setQuery(e.target.value)} />
+        <div className="search-wrap">
+          <input ref={searchInput} type="text" aria-label="Search residents" placeholder="Search by name, email or phone" value={query} onChange={e => setQuery(e.target.value)} />
+          {query.length > 0 && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => {
+                setQuery('');
+                searchInput.current?.focus();
+              }}
+            >
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <Dropdown ariaLabel="Resident status" value={status} onChange={setStatus} options={[
           { value: 'all', label: `All residents (${rows.length})` },
           { value: 'active', label: `Active (${active})` },
@@ -116,7 +133,6 @@ function Directory({ sandbox }: { sandbox: boolean }) {
           <small>Deactivating a resident keeps existing reports{sandbox && ' and removes the resident from demo report selection'}.</small>
         </>}
         <div className="modal-actions">
-          <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setEditor(null)}>Cancel</button>
           <button className="btn btn--primary" disabled={busy} aria-busy={busy}>{current ? 'Save changes' : 'Add resident'}</button>
         </div>
       </form>

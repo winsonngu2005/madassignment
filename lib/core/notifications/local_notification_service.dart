@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 /// Stores the resident's persisted notification toggle preferences.
 class NotificationPreferences {
@@ -31,25 +32,38 @@ class LocalNotificationService {
       'Updates for service ticket submissions, cancellations, ratings, and notices.';
 
   final FlutterLocalNotificationsPlugin _plugin =
-  FlutterLocalNotificationsPlugin();
+      FlutterLocalNotificationsPlugin();
 
   bool _initialized = false;
   int _nextId = 100;
+  static const _reviewReminderId = 2000000000;
+  void Function(String payload)? onTap;
 
   /// Initializes the local notifications plugin safely at app startup.
   Future<void> init() async {
     if (_initialized) return;
 
     try {
-      const androidSettings =
-      AndroidInitializationSettings('@mipmap/ic_launcher');
-      const darwinSettings = DarwinInitializationSettings();
+      const androidSettings = AndroidInitializationSettings(
+        '@mipmap/ic_launcher',
+      );
+      const darwinSettings = DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      );
       const initSettings = InitializationSettings(
         android: androidSettings,
         iOS: darwinSettings,
       );
 
-      await _plugin.initialize(settings: initSettings);
+      await _plugin.initialize(
+        settings: initSettings,
+        onDidReceiveNotificationResponse: (response) {
+          final payload = response.payload;
+          if (payload != null) onTap?.call(payload);
+        },
+      );
       _initialized = true;
     } catch (e) {
       debugPrint('LocalNotificationService init skipped: $e');
@@ -61,15 +75,19 @@ class LocalNotificationService {
     if (!_initialized) await init();
 
     try {
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       if (androidImpl != null) {
         final granted = await androidImpl.requestNotificationsPermission();
         return granted ?? true;
       }
 
-      final iosImpl = _plugin.resolvePlatformSpecificImplementation<
-          IOSFlutterLocalNotificationsPlugin>();
+      final iosImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
       if (iosImpl != null) {
         final granted = await iosImpl.requestPermissions(
           alert: true,
@@ -140,9 +158,7 @@ class LocalNotificationService {
   }
 
   /// Triggered when a resident cancels a pending/accepted ticket.
-  Future<void> notifyTicketCancelled({
-    required String ticketNo,
-  }) async {
+  Future<void> notifyTicketCancelled({required String ticketNo}) async {
     final prefs = await loadPreferences();
     if (!prefs.enabled || !prefs.ticketAlerts) return;
 
@@ -169,6 +185,7 @@ class LocalNotificationService {
   Future<void> _show({
     required String title,
     required String body,
+    String? payload,
   }) async {
     if (!_initialized) await init();
 
@@ -189,9 +206,44 @@ class LocalNotificationService {
         title: title,
         body: body,
         notificationDetails: details,
+        payload: payload,
       );
     } catch (e) {
       debugPrint('Failed to show local notification: $e');
     }
+  }
+
+  Future<String?> launchPayload() async {
+    await init();
+    return (await _plugin.getNotificationAppLaunchDetails())
+        ?.notificationResponse
+        ?.payload;
+  }
+
+  Future<void> showInboxUpdate(String payload) => _show(
+    title: 'MyHanns',
+    body: 'You have a new update. Open MyHanns to view it.',
+    payload: payload,
+  );
+
+  Future<void> setReviewReminder({DateTime? time, String? payload}) async {
+    await init();
+    if (!_initialized) return;
+    if (time == null) {
+      await _plugin.cancel(id: _reviewReminderId);
+      return;
+    }
+    await _plugin.zonedSchedule(
+      id: _reviewReminderId,
+      title: 'MyHanns',
+      body: 'A repair is waiting for your review.',
+      scheduledDate: tz.TZDateTime.from(time, tz.UTC),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(_channelId, _channelName),
+        iOS: DarwinNotificationDetails(),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      payload: payload,
+    );
   }
 }

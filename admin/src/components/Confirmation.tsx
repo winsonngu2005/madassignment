@@ -51,7 +51,6 @@ export function useConfirmation() {
             onChange={e => e.target.setCustomValidity(e.target.value.trim() ? '' : 'Enter a reason.')} />
         </label>}
         <div className="modal-actions">
-          <button type="button" className="btn btn--ghost" onClick={() => finish(null)}>Cancel</button>
           <button className={'btn btn--' + (pending.tone ?? 'primary')} type="submit">{pending.action}</button>
         </div>
       </form>

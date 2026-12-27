@@ -18,6 +18,8 @@ class ApiFailure implements Exception {
   final String message;
   final int status;
   ApiFailure(this.message, [this.status = 0]);
+  bool get canRetry =>
+      status == 0 || status == 408 || status == 429 || status >= 500;
   @override
   String toString() => message;
 }
@@ -55,6 +57,7 @@ class ResidentApi {
     List<XFile>? photos,
     String? nonce,
     ValueChanged<double>? onUpload,
+    Duration timeout = const Duration(seconds: 40),
   }) async {
     if (kReleaseMode && !origin.startsWith('https://')) {
       throw ApiFailure('Configure a secure API address.');
@@ -83,16 +86,19 @@ class ResidentApi {
         }
         req = json;
       }
-      req.headers.addAll(headers);
+      if (session != null) req.headers['Authorization'] = 'Bearer $session';
       if (nonce != null) req.headers['Idempotency-Key'] = nonce;
       final res = await client
           .send(req)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 40));
-      final body = jsonDecode(utf8.decode(res.bodyBytes));
+          .timeout(timeout);
       if (res.statusCode == 401 && session != null && session == token) {
         expired?.call();
       }
+      if (res.statusCode >= 500) {
+        throw ApiFailure('MyHanns is temporarily unavailable.', res.statusCode);
+      }
+      final body = jsonDecode(utf8.decode(res.bodyBytes));
       if (body['success'] != true) {
         throw ApiFailure(body['message'], res.statusCode);
       }

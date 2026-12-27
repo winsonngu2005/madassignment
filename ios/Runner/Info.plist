@@ -4,6 +4,7 @@
 <dict>
 	<key>NSCameraUsageDescription</key><string>Attach a photo to your report.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Choose evidence for your report.</string>
+	<key>NSLocationWhenInUseUsageDescription</key><string>Set the location of your report.</string>
 <key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

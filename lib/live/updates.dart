@@ -5,6 +5,7 @@ mixin LiveUpdates<T extends StatefulWidget> on State<T> {
   ResidentApi get updatesApi;
   bool get updatesPaused;
   Future<void> reloadVisibleData();
+  Future<bool> onServerReachable() async => false;
 
   Timer? _timer;
   late final AppLifecycleListener _lifecycle;
@@ -34,7 +35,9 @@ mixin LiveUpdates<T extends StatefulWidget> on State<T> {
     _checking = true;
     try {
       final next = await updatesApi.call('/changes') as String;
-      if (!_visible || next == _revision) return;
+      if (!_visible) return;
+      final synced = await onServerReachable();
+      if (!_visible || (!synced && next == _revision)) return;
       await reloadVisibleData();
       if (_visible) _revision = next;
     } catch (_) {

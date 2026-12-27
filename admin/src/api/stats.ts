@@ -90,5 +90,8 @@ export function computeStatsFor(
     ).length,
   };
 
-  return { trend, categories: categoriesSlices, avg_hours, summary };
+  const locations = tickets.flatMap(({ id, ticket_no, lat, lng }) =>
+    lat != null && lng != null && Math.abs(lat) <= 85 && Math.abs(lng) <= 180
+      ? [{ id, ticket_no, lat, lng }] : []);
+  return { trend, categories: categoriesSlices, avg_hours, summary, locations };
 }

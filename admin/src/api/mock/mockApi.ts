@@ -10,6 +10,7 @@
 import type {
   AssignPayload,
   Category,
+  CommunityFeed,
   CompletePayload,
   DutyStatus,
   EditTicketPayload,
@@ -28,7 +29,7 @@ import { CATEGORY_PROFESSIONS } from '../professions';
 import { USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
 import { needsAssignment } from '../../queue';
-import { Db, buildSeed, iso, seedSandboxHistory, seedSandboxRequests, seedSandboxResidents } from './db';
+import { Db, buildSeed, iso, seedCommunityPosts, seedSandboxHistory, seedSandboxRequests, seedSandboxResidents, updateSampleResidentEmails } from './db';
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
 const SANDBOX_DATABASE_KEY = 'myhanns_sandbox_mock_db_v1';
@@ -65,9 +66,13 @@ function load(databaseKey: string): Db {
             ticket.acceptance_due_at = iso(new Date(completed.getTime() + 48 * 60 * 60 * 1000));
           }
         });
-        let changed = false;
+        let changed = updateSampleResidentEmails(db);
+        if (!Array.isArray(db.communityPosts)) {
+          db.communityPosts = seedCommunityPosts();
+          changed = true;
+        }
         if (databaseKey === SANDBOX_DATABASE_KEY) {
-          changed = seedSandboxRequests(db);
+          if (seedSandboxRequests(db)) changed = true;
           if (seedSandboxHistory(db)) changed = true;
           if (seedSandboxResidents(db)) changed = true;
         }
@@ -125,6 +130,14 @@ function actorName(fallback = 'Administrator'): string {
 
 function assertAdmin(actor: Actor | null): void {
   if (!actor || actor.role !== 'admin') throw new Error('This action requires an administrator account.');
+}
+
+function forumActor(): Actor {
+  const actor = currentActor();
+  if (!actor || (actor.role !== 'admin' && actor.role !== 'staff')) {
+    throw new Error('Sign in with an administrator or worker account.');
+  }
+  return actor;
 }
 
 function assertStaff(db: Db, actor: Actor | null): User {
@@ -254,7 +267,7 @@ function bundleOf(db: Db, id: number): TicketBundle {
     .filter((l) => l.ticket_id === id)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const rating = db.ratings.find((r) => r.ticket_id === id) ?? null;
-  return { ticket, logs, rating };
+  return { ticket: { ...ticket, sla_hours: slaFor(db, ticket) }, logs, rating };
 }
 
 function pushLog(db: Db, ticket: Ticket, from: Ticket['status'] | null, to: Ticket['status'], note: string, photos?: string[]) {
@@ -303,6 +316,76 @@ function staffCanSee(db: Db, t: Ticket, staff: User): boolean {
 }
 
 const createMockApi = (databaseKey: string) => ({
+  async getCommunity(includeModeration: boolean): Promise<CommunityFeed> {
+    const actor = forumActor();
+    if (includeModeration) assertAdmin(actor);
+    const posts = load(databaseKey).communityPosts
+      .filter(post => !post.hidden)
+      .sort((a, b) => b.id - a.id);
+    const visibleById = new Map(posts.map(post => [post.id, post]));
+    const forum = posts.filter(post => post.topic !== 'Notice' && (post.parent == null || visibleById.has(post.parent)))
+      .map(({ reports: _reports, ...post }) => post);
+    if (!includeModeration) return { forum, notices: [], reports: [] };
+    return {
+      notices: posts.filter(post => post.topic === 'Notice'),
+      forum,
+      reports: posts.filter(post => post.reports?.length).map(post => {
+        const parent = post.parent == null ? undefined : visibleById.get(post.parent);
+        return { ...post, parent_title: parent?.title ?? null, parent_body: parent?.body ?? null };
+      }),
+    };
+  },
+
+  async replyToDiscussion(parentId: number, body: string): Promise<void> {
+    const actor = forumActor();
+    body = body.trim();
+    if (!body || [...body].length > 3000) throw new Error('Enter a reply of up to 3000 characters.');
+    const db = load(databaseKey);
+    const parent = db.communityPosts.find(post =>
+      post.id === parentId && post.parent == null && post.topic !== 'Notice' && !post.hidden,
+    );
+    if (!parent) throw new Error('Discussion unavailable.');
+    const id = db.communityPosts.reduce((highest, post) => Math.max(highest, post.id), 0) + 1;
+    db.communityPosts.push({
+      id, parent: parent.id, topic: parent.topic, title: '', body,
+      name: actor.name, created_at: new Date().toISOString(),
+    });
+    save(databaseKey, db);
+  },
+
+  async publishNotice(title: string, body: string): Promise<void> {
+    assertAdmin(currentActor());
+    title = title.trim();
+    body = body.trim();
+    if (!title || [...title].length > 140) throw new Error('Enter a title of up to 140 characters.');
+    if (!body || [...body].length > 3000) throw new Error('Enter a message of up to 3000 characters.');
+    const db = load(databaseKey);
+    const id = db.communityPosts.reduce((highest, post) => Math.max(highest, post.id), 0) + 1;
+    db.communityPosts.push({ id, title, body, name: actorName(), topic: 'Notice', created_at: new Date().toISOString() });
+    save(databaseKey, db);
+  },
+
+  async hideCommunityPost(id: number, notice: boolean, reason: string): Promise<void> {
+    assertAdmin(currentActor());
+    reason = reason.trim();
+    if (!reason || [...reason].length > 500) throw new Error('Enter a reason of up to 500 characters.');
+    const db = load(databaseKey);
+    const post = db.communityPosts.find(item => item.id === id && !item.hidden && (item.topic === 'Notice') === notice);
+    if (!post) throw new Error('Post unavailable.');
+    post.hidden = true;
+    post.reason = reason;
+    save(databaseKey, db);
+  },
+
+  async dismissCommunityReports(id: number): Promise<void> {
+    assertAdmin(currentActor());
+    const db = load(databaseKey);
+    const post = db.communityPosts.find(item => item.id === id && !item.hidden && item.topic !== 'Notice');
+    if (!post) throw new Error('Post unavailable.');
+    post.reports = [];
+    save(databaseKey, db);
+  },
+
   async login(email: string, password: string): Promise<LoginResult> {
     const db = load(databaseKey);
     const user = db.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
@@ -506,11 +589,6 @@ const createMockApi = (databaseKey: string) => ({
   },
 
   /** Count of pending tickets without an assignee — feeds the red badge. */
-  async unassignedCount(): Promise<number> {
-    const db = load(databaseKey);
-    return db.tickets.filter(needsAssignment).length;
-  },
-
   async getTicket(id: number): Promise<TicketBundle> {
     return bundleOf(load(databaseKey), id);
   },

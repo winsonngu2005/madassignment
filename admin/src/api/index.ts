@@ -27,7 +27,6 @@ import type {
 import { USE_MOCK } from './config';
 import { CATEGORY_PROFESSIONS } from './professions';
 import {
-  clearDemoTickets,
   deleteDemoTicket,
   demoAccept,
   demoAssign,
@@ -45,18 +44,9 @@ import {
 import { mockApi } from './mock/mockApi';
 import { realApi } from './realApi';
 import { computeStatsFor } from './stats';
+import { compareTicketPriority } from '../queue';
 
 const base = USE_MOCK ? mockApi : realApi;
-
-const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
-
-function sortPool(list: Ticket[]): Ticket[] {
-  return list.sort((a, b) => {
-    const pr = PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority];
-    if (pr !== 0) return pr;
-    return b.created_at.localeCompare(a.created_at);
-  });
-}
 
 /** Staff scoping applied after the demo merge (client-side for both modes). */
 function scopeForStaff(list: Ticket[], staffId: number): Ticket[] {
@@ -114,6 +104,7 @@ function mergeStats(baseStats: Stats): Stats {
     })),
     categories: baseStats.categories,
     avg_hours: baseStats.avg_hours,
+    locations: [...(baseStats.locations ?? []), ...(demoStats.locations ?? [])],
     summary: {
       ...s,
       total: s.total + d.total,
@@ -139,6 +130,12 @@ async function staffName(id: number): Promise<string | null> {
 }
 
 const demoApi = {
+  getCommunity: base.getCommunity,
+  replyToDiscussion: base.replyToDiscussion,
+  publishNotice: base.publishNotice,
+  hideCommunityPost: base.hideCommunityPost,
+  dismissCommunityReports: base.dismissCommunityReports,
+
   async login(email: string, password: string): Promise<LoginResult> {
     return base.login(email, password);
   },
@@ -182,16 +179,7 @@ const demoApi = {
     const demos = listDemoTickets().filter((t) => demoMatchesFilter(t, filter));
     const merged = [...baseList, ...demos];
     const actor = actorFromStorage();
-    if (actor?.role === 'staff') return sortPool(scopeForStaff(merged, actor.id));
-    return sortPool(merged);
-  },
-
-  async unassignedCount(): Promise<number> {
-    const [baseCount, demos] = await Promise.all([
-      base.unassignedCount().catch(() => 0),
-      Promise.resolve(listDemoTickets().filter((t) => t.status === 'pending' && !t.assignee_id && !t.is_public && !t.offered_staff_ids?.length).length),
-    ]);
-    return baseCount + demos;
+    return (actor?.role === 'staff' ? scopeForStaff(merged, actor.id) : merged).sort(compareTicketPriority);
   },
 
   async getTicket(id: number): Promise<TicketBundle> {
@@ -299,15 +287,6 @@ const demoApi = {
     return mergeStats(await base.getStats());
   },
 
-  /** Restores the seed database (mock mode only — used by the Test Data page). */
-  async resetSeed(): Promise<void> {
-    await (base as { resetDemo?: () => Promise<void> }).resetDemo?.();
-  },
-
-  /** Removes every demo ticket (client-side only). */
-  async clearDemo(): Promise<void> {
-    clearDemoTickets();
-  },
 };
 
 type UserLike = Awaited<ReturnType<typeof mockApi.listStaff>>[number];

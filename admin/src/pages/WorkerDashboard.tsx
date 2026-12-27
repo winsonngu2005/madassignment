@@ -57,7 +57,6 @@ export default function WorkerDashboard() {
       <div className="page-head">
         <div className="left">
           <h1>Worker Dashboard <span className="mock-flag">{USE_MOCK ? 'MOCK DATA' : 'LIVE DATA'}</span></h1>
-          <p>Review your assignments, shared jobs and new offers.</p>
         </div>
         <Link className="btn btn--ghost" to="/zones">My Zones</Link>
       </div>

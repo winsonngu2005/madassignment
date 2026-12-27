@@ -43,7 +43,7 @@ export default function App() {
         <Route path="tickets/:id" element={<TicketDetailPage />} />
         <Route path="statistics" element={isAdmin ? <StatisticsPage /> : <WorkerDashboard />} />
         <Route path="zones" element={<StaffZonesPage />} />
-        <Route path="community" element={<RequireAdmin><CommunityPage /></RequireAdmin>} />
+        <Route path="community" element={<CommunityPage key={isAdmin ? 'admin' : 'worker'} />} />
         <Route path="residents" element={<RequireAdmin><ResidentsPage /></RequireAdmin>} />
         <Route path="sandbox" element={<SandboxPanel />} />
         <Route

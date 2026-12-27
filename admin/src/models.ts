@@ -98,6 +98,7 @@ export interface Ticket {
   category_id: number;
   category_code: string;
   category_name: string;
+  sla_hours?: number;
   /** Resident-declared area — drives the zone + category auto-assignment. */
   zone: Zone;
   title: string;
@@ -197,6 +198,32 @@ export interface Stats {
   categories: StatsCategorySlice[];
   avg_hours: StatsAvgHours[];
   summary: StatsSummary;
+  locations?: TicketLocation[];
+}
+
+export type TicketLocation = Pick<Ticket, 'id' | 'ticket_no'> & {
+  lat: number;
+  lng: number;
+};
+
+export interface CommunityPost {
+  id: number;
+  title: string;
+  body: string;
+  name: string;
+  created_at: string;
+  parent?: number | null;
+  parent_title?: string | null;
+  parent_body?: string | null;
+  topic?: string;
+  likes?: number | string;
+  reports?: { category: string | null; description: string | null }[];
+}
+
+export interface CommunityFeed {
+  notices: CommunityPost[];
+  reports: CommunityPost[];
+  forum: CommunityPost[];
 }
 
 // --- Service layer contract -----------------------------------------------

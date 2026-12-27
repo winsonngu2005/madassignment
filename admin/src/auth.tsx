@@ -7,6 +7,8 @@ import { api, USE_MOCK } from './api';
 import { TOKEN_KEY, USER_KEY } from './api/keys';
 import type { LoginResult } from './models';
 
+type ProfileUpdate = Pick<LoginResult, 'name' | 'phone'> & { current?: string; password?: string };
+
 interface AuthState {
   user: LoginResult | null;
   busy: boolean;
@@ -14,6 +16,7 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   refreshProfile: (signal: AbortSignal) => Promise<void>;
+  updateProfile: (changes: ProfileUpdate) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -41,6 +44,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshProfile = useCallback(async (signal: AbortSignal) => {
     const profile = await request<Omit<LoginResult, 'token'>>('/me', { signal });
     if (signal.aborted) return;
+    const updated = { ...profile, token: 'cookie' };
+    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+    setUser(updated);
+  }, []);
+
+  const updateProfile = useCallback(async (changes: ProfileUpdate) => {
+    const profile = await request<Omit<LoginResult, 'token'>>('/me', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    });
     const updated = { ...profile, token: 'cookie' };
     localStorage.setItem(USER_KEY, JSON.stringify(updated));
     setUser(updated);
@@ -81,7 +95,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const isAdmin = user?.role === 'admin';
-  const value = useMemo(() => ({ user, busy, isAdmin, login, logout, refreshProfile }), [user, busy, isAdmin, login, logout, refreshProfile]);
+  const value = useMemo(() => ({
+    user, busy, isAdmin, login, logout, refreshProfile, updateProfile,
+  }), [user, busy, isAdmin, login, logout, refreshProfile, updateProfile]);
   return (
     <AuthContext.Provider value={value}>
       {children}

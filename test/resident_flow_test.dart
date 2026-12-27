@@ -58,7 +58,7 @@ void main() {
       'created_at': date,
       'version': 1,
     };
-    Data? profilePatch;
+    Data? profilePatch, forumReport, postedDiscussion;
     final attempts = <String?>[];
     final api = ResidentApi(
       client: MockClient((req) async {
@@ -80,6 +80,12 @@ void main() {
         }
         if (req.url.path.endsWith('/me') && req.method == 'PATCH') {
           profilePatch = jsonDecode(req.body);
+        }
+        if (req.url.path.endsWith('/forum/2/report')) {
+          forumReport = jsonDecode(req.body);
+        }
+        if (req.url.path.endsWith('/forum') && req.method == 'POST') {
+          postedDiscussion = jsonDecode(req.body);
         }
         if (req.url.path.endsWith('/forum/2/reply')) {
           expect(jsonDecode(req.body)['body'], 'Count me in!');
@@ -179,8 +185,20 @@ void main() {
         child: CommunityServiceApp(client: api, restore: false),
       ),
     );
+    Future<void> settleWithStagePulse() async {
+      final pulse = find.byKey(const ValueKey('current-stage-pulse'));
+      var pulseFrames = 0;
+      for (var frame = 0; frame < 70; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (!tester.binding.hasScheduledFrame) return;
+        pulseFrames = pulse.evaluate().isEmpty ? 0 : pulseFrames + 1;
+        if (pulseFrames >= 6) return;
+      }
+      fail('The screen did not settle.');
+    }
+
     Future<void> shot(String name, {bool settle = true}) async {
-      if (settle) await tester.pumpAndSettle();
+      if (settle) await settleWithStagePulse();
       expect(tester.takeException(), isNull);
       if (output == null) return;
       final boundary =
@@ -194,19 +212,26 @@ void main() {
     }
 
     Future<void> tap(String s) async {
-      final f = find.text(s).last;
+      final destination = find.byTooltip(s);
+      final f =
+          const ['Home', 'My reports', 'Report', 'Forum'].contains(s) &&
+              destination.evaluate().isNotEmpty
+          ? destination.last
+          : find.text(s).last;
       await tester.ensureVisible(f);
       await tester.tap(f);
-      await tester.pumpAndSettle();
+      await settleWithStagePulse();
     }
 
     if (output != null) {
-      await tester.runAsync(
-        () => precacheImage(
-          const AssetImage(brand),
-          tester.element(find.byType(SignIn)),
-        ),
-      );
+      final context = tester.element(find.byType(SignIn));
+      await tester.runAsync(() async {
+        await Future.wait([
+          precacheImage(const AssetImage(brand), context),
+          precacheImage(const AssetImage(signInPhoto), context),
+          precacheImage(const AssetImage(communityCourtyard), context),
+        ]);
+      });
       await tester.pump();
     }
     await shot('login');
@@ -234,7 +259,9 @@ void main() {
     await tap('Flickering corridor light');
     await tap('Cancel report');
     await shot('cancel');
-    await tap('Back');
+    await tester.tap(find.byTooltip('Close dialog'));
+    await settleWithStagePulse();
+    expect(find.text('Reason for cancellation'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     ticket['status'] = 'completed';
@@ -244,7 +271,8 @@ void main() {
     await shot('repair');
     await tap('Request rework');
     await shot('rework');
-    await tap('Back');
+    await tester.tap(find.byTooltip('Close dialog'));
+    await settleWithStagePulse();
     await tester.pageBack();
     await tester.pumpAndSettle();
     ticket['acceptance_status'] = 'accepted';
@@ -312,14 +340,40 @@ void main() {
     await tester.pumpAndSettle();
     await tap('Forum');
     await shot('forum');
-    await tap('New discussion');
-    await shot('dialog');
-    await tap('General');
-    await shot('menu');
+    final forumSearch = find.widgetWithText(
+      TextFormField,
+      'Search discussions',
+    );
+    await tester.enterText(forumSearch, 'GARDEN');
+    await tester.pumpAndSettle();
+    expect(find.text('Weekend clean-up'), findsOneWidget);
     await tap('Safety');
-    await tap('Cancel');
-    await tap('Reply');
+    expect(find.text('Weekend clean-up'), findsNothing);
+    expect(
+      find.text('No discussions match your search or filters.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Weekend clean-up'), findsNothing);
+    await tap('Reset filters');
+    expect(find.text('Weekend clean-up'), findsOneWidget);
+    final sendDiscussion = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == 'Post discussion',
+    );
+    final messageField = find.widgetWithText(TextFormField, 'Message');
+    expect(find.text('Share something…'), findsOneWidget);
+    expect(tester.widget<IconButton>(sendDiscussion).onPressed, isNull);
+    expect(messageField, findsNothing);
+    expect(find.text('I can bring gardening gloves.'), findsNothing);
+    final replyCount = find.descendant(
+      of: find.byTooltip('View replies'),
+      matching: find.text('1'),
+    );
+    expect(replyCount, findsOneWidget);
+    await tap('Weekend clean-up');
     expect(find.text('1 reply'), findsOneWidget);
+    expect(find.text('I can bring gardening gloves.'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Count me in!');
     await shot('reply');
     tester.view.viewInsets = const FakeViewPadding(bottom: 310);
@@ -330,21 +384,72 @@ void main() {
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Send reply'), findsNothing);
-    await tap('Flag');
+    await tester.tap(find.byTooltip('Report message'));
+    await tester.pumpAndSettle();
     await shot('flag');
-    await tap('Cancel');
-    await tap('New discussion');
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Send report'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.byTooltip('Choose report category'));
+    await tester.pumpAndSettle();
+    await tap('Spam');
     await tester.enterText(
-      find.byType(TextFormField).first,
+      find.byType(TextFormField).last,
+      'Repeated advertisement',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send report'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1100));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Choose report category'), findsNothing);
+    expect(forumReport, {
+      'category': 'spam',
+      'description': 'Repeated advertisement',
+    });
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Share something…'),
       'Neighbourhood event',
     );
-    await tester.enterText(find.byType(TextFormField).last, 'Community garden');
+    await tester.pump();
+    final reveal = find.byKey(const ValueKey('discussion-message-reveal'));
+    expect(tester.getSize(reveal).height, 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    final expandingHeight = tester.getSize(reveal).height;
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Post'));
+    expect(expandingHeight, greaterThan(0));
+    expect(tester.getSize(reveal).height, greaterThan(expandingHeight));
+    expect(tester.widget<IconButton>(sendDiscussion).onPressed, isNull);
+    final composer = find
+        .ancestor(of: reveal, matching: find.byType(Card))
+        .first;
+    Finder category(String name) =>
+        find.descendant(of: composer, matching: find.text(name));
+    await tester.tap(category('General'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(category('Safety'));
+    await tester.pumpAndSettle();
+    expect(category('Safety'), findsOneWidget);
+    await tester.enterText(messageField, 'Community garden');
+    await shot('composer');
+    await tester.tap(sendDiscussion);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1150));
     await tester.pump(const Duration(milliseconds: 420));
     expect(find.text('Discussion posted'), findsOneWidget);
+    expect(postedDiscussion, {
+      'title': 'Neighbourhood event',
+      'body': 'Community garden',
+      'topic': 'Safety',
+    });
+    expect(messageField, findsNothing);
+    expect(category('General'), findsOneWidget);
     await shot('toast', settle: false);
     await tester.pumpAndSettle();
     expect(find.text('Profile'), findsNothing);
@@ -361,7 +466,7 @@ void main() {
     await tap('Change password');
     await tester.enterText(find.byType(TextFormField).first, 'New name');
     await tap('Save profile');
-    expect(find.text('New discussion'), findsOneWidget);
+    expect(find.text('Share something…'), findsOneWidget);
     await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();
     expect(find.text('New name'), findsOneWidget);
@@ -371,7 +476,8 @@ void main() {
     await tester.tap(find.byTooltip('Inbox'));
     await shot('inbox');
     await tap('Forum');
-    await tap('Reply');
+    await tester.tap(find.byTooltip('View replies'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Draft reply');
     tester.view.physicalSize = const Size(844, 390);
     tester.view.viewInsets = const FakeViewPadding(bottom: 245);

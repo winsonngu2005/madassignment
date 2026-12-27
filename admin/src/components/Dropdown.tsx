@@ -26,12 +26,14 @@ export default function Dropdown<T extends string | number>({
   options,
   onChange,
   ariaLabel,
+  placeholder,
   width,
 }: {
-  value: T;
+  value: T | undefined;
   options: DropdownOption<T>[];
   onChange: (v: T) => void;
   ariaLabel?: string;
+  placeholder?: string;
   width?: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -84,7 +86,8 @@ export default function Dropdown<T extends string | number>({
     };
   }, [open]);
 
-  const current = options.find((o) => o.value === value) ?? options[0];
+  const current = options.find((o) => o.value === value);
+  const label = current?.label ?? placeholder ?? options[0]?.label ?? '—';
 
   return (
     <div className="dd" onKeyDown={event => {
@@ -102,7 +105,7 @@ export default function Dropdown<T extends string | number>({
       requestAnimationFrame(() => {
         const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('[role=option]') ?? []);
         const index = items.findIndex(item => item === document.activeElement);
-        const next = index < 0 ? options.indexOf(current) : (index + direction + items.length) % items.length;
+        const next = index < 0 ? (current ? options.indexOf(current) : 0) : (index + direction + items.length) % items.length;
         items[next]?.focus();
       });
     }} ref={ref} style={width ? { width } : undefined}>
@@ -114,10 +117,10 @@ export default function Dropdown<T extends string | number>({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         disabled={!options.length}
-        title={current?.label}
+        title={label}
         aria-label={ariaLabel}
       >
-        <span className="dd-btn__label">{current?.label ?? '—'}</span>
+        <span className="dd-btn__label">{label}</span>
         <span className="dd-btn__arrow" aria-hidden="true" />
       </button>
       {open && (

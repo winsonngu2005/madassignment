@@ -5,13 +5,21 @@ import { USE_MOCK } from '../api/config';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../api/workspace';
 import { PROFESSIONS, professionLabel } from '../api/professions';
-import Modal from '../components/Modal';
+import Modal, { DismissButton } from '../components/Modal';
+import SlidingTabs from '../components/SlidingTabs';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
 import type { User, Zone } from '../models';
 import { toast, withProgress } from '../util';
 
 type ZoneTab = '' | 'A' | 'B';
+
+const STAFF_NAME = /^[\p{L}][\p{L} .'-]*$/u;
+const STAFF_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function validStaffPhone(phone: string) {
+  return /^\+?[\d\s()-]{7,20}$/.test(phone.trim()) && phone.replace(/\D/g, '').length >= 7;
+}
 
 export default function StaffZonesPage() {
   const [ask, confirmation] = useConfirmation();
@@ -91,15 +99,15 @@ export default function StaffZonesPage() {
       toast('Complete every required field, including phone number.', 'err');
       return;
     }
-    if (!/^[\p{L}][\p{L} .'-]*$/u.test(addName.trim())) {
+    if (!STAFF_NAME.test(addName.trim())) {
       toast('Enter a valid name using letters, spaces, apostrophes, periods or hyphens.', 'err');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addEmail.trim())) {
+    if (!STAFF_EMAIL.test(addEmail.trim())) {
       toast('Enter a valid email address containing @ and a domain.', 'err');
       return;
     }
-    if (!/^\+?[\d\s()-]{7,20}$/.test(addPhone.trim()) || addPhone.replace(/\D/g, '').length < 7) {
+    if (!validStaffPhone(addPhone)) {
       toast('Enter a valid phone number with at least 7 digits.', 'err');
       return;
     }
@@ -147,9 +155,9 @@ export default function StaffZonesPage() {
 
   const saveStaffEdit = async () => {
     if (!editingStaff) return;
-    if (!/^[\p{L}][\p{L} .'-]*$/u.test(editingStaff.name.trim())) { toast('Enter a valid name.', 'err'); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editingStaff.email.trim())) { toast('Enter a valid email address.', 'err'); return; }
-    if (!/^\+?[\d\s()-]{7,20}$/.test(editingStaff.phone.trim()) || editingStaff.phone.replace(/\D/g, '').length < 7) { toast('Enter a valid phone number.', 'err'); return; }
+    if (!STAFF_NAME.test(editingStaff.name.trim())) { toast('Enter a valid name.', 'err'); return; }
+    if (!STAFF_EMAIL.test(editingStaff.email.trim())) { toast('Enter a valid email address.', 'err'); return; }
+    if (!validStaffPhone(editingStaff.phone)) { toast('Enter a valid phone number.', 'err'); return; }
     try {
       if (!editingStaff.zones.length || !editingStaff.professions.length) { toast('Select at least one zone and profession.', 'err'); return; }
       setSavingStaff(editingStaff.id);
@@ -205,11 +213,6 @@ export default function StaffZonesPage() {
       <div className="page-head">
         <div className="left">
           <h1>{isAdmin ? 'Staff Zones' : 'My Zones'}</h1>
-          <p>
-            {isAdmin
-              ? 'Manage staff availability, zones and professions.'
-              : 'Contact management to update your coverage. Use the duty switch to manage availability.'}
-          </p>
         </div>
         {isAdmin && (
           <button className="btn btn--primary" aria-haspopup="dialog" onClick={() => setAddOpen(true)}>
@@ -322,7 +325,6 @@ export default function StaffZonesPage() {
               </div>
             </fieldset>
             <div className="modal-actions">
-              <button type="button" className="btn btn--ghost" disabled={busy} onClick={closeAdd}>Cancel</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>Add staff</button>
             </div>
           </form>
@@ -334,29 +336,29 @@ export default function StaffZonesPage() {
 
         {/* sub navbar: Zone A / Zone B + profession filter */}
         <div className="filterbar" style={{ marginBottom: 12 }}>
-          <div className="subnav">
+          <SlidingTabs className="subnav" label="Staff coverage by zone">
             <button
               type="button"
-              className={`subnav__btn${zoneTab === '' ? ' is-on' : ''}`}
+              className="subnav__btn" aria-pressed={zoneTab === ''}
               onClick={() => setZoneTab('')}
             >
               All
             </button>
             <button
               type="button"
-              className={`subnav__btn${zoneTab === 'A' ? ' is-on' : ''}`}
+              className="subnav__btn" aria-pressed={zoneTab === 'A'}
               onClick={() => setZoneTab('A')}
             >
               Zone A
             </button>
             <button
               type="button"
-              className={`subnav__btn${zoneTab === 'B' ? ' is-on' : ''}`}
+              className="subnav__btn" aria-pressed={zoneTab === 'B'}
               onClick={() => setZoneTab('B')}
             >
               Zone B
             </button>
-          </div>
+          </SlidingTabs>
           <Dropdown
             value={professionFilter}
             onChange={(v) => setProfessionFilter(v)}
@@ -406,7 +408,25 @@ export default function StaffZonesPage() {
                     </td>
                     <td data-label="Phone" className="mono">{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td>
                     <td data-label="Duty"><span className={`duty-status${s.archived || s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.archived ? 'Deactivated' : s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
-                    {isAdmin && <td data-label="Actions"><div className="table-actions">{s.archived && !sandbox && !USE_MOCK ? <button className="btn btn--sm btn--ghost" disabled={savingStaff!==null} onClick={()=>void reactivate(s.id)}>Reactivate</button> : editingStaff?.id === s.id ? <><button className="btn btn--sm btn--primary" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void saveStaffEdit()}>Save</button> <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff(null)}>Cancel</button></> : <><button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button> <button className="btn btn--sm btn--danger" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void removeStaff(s.id)}>{sandbox || USE_MOCK ? "Delete" : "Deactivate"}</button></>}</div></td>}
+                    {isAdmin && (
+                      <td data-label="Actions">
+                        <div className="table-actions">
+                          {s.archived && !sandbox && !USE_MOCK ? (
+                            <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => void reactivate(s.id)}>Reactivate</button>
+                          ) : editingStaff?.id === s.id ? (
+                            <>
+                              <button className="btn btn--sm btn--primary" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void saveStaffEdit()}>Save</button>
+                              <DismissButton label="Discard staff edits" disabled={savingStaff !== null} onClose={() => setEditingStaff(null)} />
+                            </>
+                          ) : (
+                            <>
+                              <button className="btn btn--sm btn--ghost" disabled={savingStaff !== null} onClick={() => setEditingStaff({ id: s.id, name: s.name, email: s.email, phone: s.phone ?? '', zones: [...s.zones], professions: [...s.professions] })}>Edit</button>
+                              <button className="btn btn--sm btn--danger" disabled={savingStaff !== null} aria-busy={savingStaff === s.id} onClick={() => void removeStaff(s.id)}>{sandbox || USE_MOCK ? 'Delete' : 'Deactivate'}</button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

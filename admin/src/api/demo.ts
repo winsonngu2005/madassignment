@@ -1,31 +1,19 @@
-// Demo / test data store — the engine behind the "Test Data" page.
-//
-// Isolation rule (important): demo tickets live ONLY in this browser's
-// localStorage. They are never POSTed/PATCHed to the PHP API, and they use
-// ticket_no prefix "DEMO-" + ids >= 900000 so they can never collide with real
-// tickets submitted from the resident app. In mock mode the seed database
-// represents "what the mobile side submitted" and this store is a separate
-// overlay on top of it; in real-API mode the overlay is purely visual and all
-// triage actions on demo tickets are simulated locally.
+// Reads and updates demo tickets saved by older versions of the dashboard.
 
 import type {
   AssignPayload,
   CompletePayload,
   EditTicketPayload,
-  Priority,
   RejectPayload,
-  StatusLog,
   Ticket,
   TicketBundle,
   TicketStatus,
   User,
   WorkTask,
-  Zone,
 } from '../models';
 import { USER_KEY } from './keys';
 
 const KEY = 'cst_demo_bundles_v1';
-const DEMO_ID_BASE = 900000;
 
 interface Store {
   bundles: TicketBundle[];
@@ -60,11 +48,6 @@ function currentActor(): string {
   }
 }
 
-function nextId(bundles: TicketBundle[]): number {
-  const max = bundles.reduce((m, b) => Math.max(m, b.ticket.id), DEMO_ID_BASE - 1);
-  return max + 1;
-}
-
 function fileToDataUrl(f: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -76,10 +59,6 @@ function fileToDataUrl(f: File): Promise<string> {
 
 // ---- reads ----------------------------------------------------------------
 
-export function listDemoBundles(): TicketBundle[] {
-  return load().bundles;
-}
-
 export function listDemoTickets(): Ticket[] {
   return load().bundles.map(({ ticket, rating }) => ({ ...ticket, rating: rating ?? null }));
 }
@@ -90,74 +69,6 @@ export function getDemoBundle(id: number): TicketBundle | null {
 
 export function isDemoTicket(id: number): boolean {
   return getDemoBundle(id) !== null;
-}
-
-// ---- CRUD from the Test Data page -----------------------------------------
-
-export interface DemoInput {
-  title: string;
-  location_desc: string;
-  description?: string;
-  priority: Priority;
-  status: TicketStatus;
-  resident_name: string;
-  zone: Zone;
-  category_id?: number;
-  category_code?: string;
-  category_name?: string;
-}
-
-export function addDemoTicket(input: DemoInput): TicketBundle {
-  const s = load();
-  const id = nextId(s.bundles);
-  const now = isoNow();
-  const ticket: Ticket = {
-    id,
-    ticket_no: `DEMO-${now.slice(0, 10).replace(/-/g, '')}-${String(id - DEMO_ID_BASE).padStart(4, '0')}`,
-    resident_id: 0,
-    resident_name: input.resident_name.trim() || 'Demo Resident',
-    category_id: input.category_id ?? 0,
-    category_code: input.category_code ?? '',
-    category_name: input.category_name ?? '—',
-    zone: input.zone,
-    title: input.title.trim(),
-    description: input.description?.trim() || null,
-    location_desc: input.location_desc.trim(),
-    lat: null,
-    lng: null,
-    photo_urls: [],
-    status: input.status,
-    priority: input.priority,
-    assignee_id: null,
-    assignee_name: null,
-    auto_assigned: false,
-    co_assignee_id: null,
-    co_assignee_name: null,
-    is_public: false,
-    requests: [],
-    due_at: null,
-    accepted_at: null,
-    completed_at: null,
-    reject_reason: null,
-    cancelled_reason: null,
-    cancelled_at: null,
-    created_at: now,
-    updated_at: now,
-    is_demo: true,
-  };
-  const log: StatusLog = {
-    id: (s.bundles.reduce((m, b) => Math.max(m, ...b.logs.map((l) => l.id)), 0) || 0) + 1,
-    ticket_id: id,
-    from_status: null,
-    to_status: input.status,
-    actor_name: ticket.resident_name,
-    note: 'Demo ticket created from the Test Data page.',
-    created_at: now,
-  };
-  const bundle: TicketBundle = { ticket, logs: [log], rating: null };
-  s.bundles.push(bundle);
-  save(s);
-  return bundle;
 }
 
 export function updateDemoTicket(
@@ -192,12 +103,6 @@ export function deleteDemoTicket(id: number): boolean {
   save(s);
   return s.bundles.length < before;
 }
-
-export function clearDemoTickets() {
-  save({ bundles: [] });
-}
-
-// ---- locally simulated triage actions (never reach the server) ------------
 
 async function mutateBundle(
   id: number,

@@ -103,7 +103,7 @@ export default function LoginPage() {
 
         {/* 30%: the sign-in form */}
         <form className="login-card" onSubmit={onSubmit} onPointerEnter={() => setFormHovered(true)} onPointerLeave={() => setFormHovered(false)}>
-          <div className="login-brand-block"><div className="login-brand"><img src="/images/myhanns-heart.png" alt="" /><span>{typedTitle}<i className="type-caret" /></span></div><p>Community service management</p></div>
+          <div className="login-brand-block"><div className="login-brand"><img src="/images/myhanns-heart.png" alt="" /><span>{typedTitle}<i className="type-caret" /></span></div></div>
 
           {error && <div className="err-box" role="alert">{error}</div>}
 

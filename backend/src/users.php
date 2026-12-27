@@ -74,7 +74,7 @@ function directoryRoute($m,$digest){
             query('UPDATE users SET password_hash=? WHERE id=?',passwordValue(),$id);
             query('DELETE FROM sessions WHERE user_id=? AND digest<>?',$id,$digest);
         }
-        query('UPDATE users SET name=?,phone=?,alerts=? WHERE id=?',field('name',100),field('phone',25,false),(int)($input['alerts']??true),$id);
+        query('UPDATE users SET name=?,phone=?,alerts=? WHERE id=?',field('name',100),field('phone',25,false),(int)($input['alerts']??$old['alerts']),$id);
     } else {
         $input+=$old??[];
         $archived=$method==='DELETE' || !empty($input['archived']);
@@ -98,6 +98,6 @@ function directoryRoute($m,$digest){
             query('UPDATE users SET name=?,email=?,phone=?,zones=?,professions=?,archived=? WHERE id=?',...array_merge($args,[(int)$archived,$id]));
         }
     }
-    if($role!=='resident') reroute();
+    if(!$self && $role!=='resident') reroute();
     return profile(one('SELECT * FROM users WHERE id=?',$id));
 }

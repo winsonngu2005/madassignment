@@ -12,7 +12,3 @@ const LABELS: Record<TicketStatus, string> = {
 export default function StatusBadge({ status }: { status: TicketStatus }) {
   return <span className={`badge badge--${status}`}>{LABELS[status]}</span>;
 }
-
-export function statusLabel(status: TicketStatus): string {
-  return LABELS[status];
-}

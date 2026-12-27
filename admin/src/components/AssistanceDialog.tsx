@@ -64,7 +64,6 @@ export default function AssistanceDialog({ ticket, staff, workerId, busy, onClos
         </label>
       </> : <p role="status">{support ? 'No eligible specialist is on duty in Zone ' + ticket.zone + '.' : 'No other eligible co-worker is on duty.'}</p>)}
       <div className="modal-actions">
-        <button className="btn btn--ghost" disabled={busy} onClick={onClose}>Cancel</button>
         <button className="btn btn--primary" disabled={busy || !mode || !colleague || (support && !note.trim())}
           onClick={() => mode && colleague && onSubmit(mode, colleague, note.trim())}>
           {support ? 'Assign support task' : mode ? 'Send to admin' : 'Select assistance type'}

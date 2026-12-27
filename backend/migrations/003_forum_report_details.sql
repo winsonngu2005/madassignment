@@ -1,0 +1,3 @@
+ALTER TABLE reactions
+    ADD COLUMN IF NOT EXISTS report_category VARCHAR(32) NULL,
+    ADD COLUMN IF NOT EXISTS report_description VARCHAR(500) NULL;

@@ -4,6 +4,7 @@
 
 import type {
   Category,
+  CommunityPost,
   Priority,
   Rating,
   StatusLog,
@@ -14,23 +15,89 @@ import type {
   Zone,
 } from '../../models';
 
+export interface DemoCommunityPost extends CommunityPost {
+  hidden?: boolean;
+  reason?: string;
+}
+
 export interface Db {
   users: User[];
   categories: Category[];
   tickets: Ticket[];
   logs: StatusLog[];
   ratings: Rating[];
+  communityPosts: DemoCommunityPost[];
   seq: { ticket: number; log: number; rating: number; request: number };
   sandboxRequestsSeeded?: true;
   sandboxHistorySeeded?: true;
   sandboxResidentsSeeded?: true;
 }
 
+export function seedCommunityPosts(): DemoCommunityPost[] {
+  const posted = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  return [
+    {
+      id: 1, name: 'Daniel Tan', topic: 'Safety', created_at: posted(12), likes: 9,
+      title: 'Lighting near the playground',
+      body: 'Could we check the path lighting before the evening activities? It is difficult to see the steps after dark.',
+    },
+    {
+      id: 2, name: 'Mei Ling', topic: 'General', created_at: posted(2), likes: 3,
+      title: 'Weekend clean-up',
+      body: 'We are meeting at the Block B entrance on Saturday at 9 am. Bring gloves if you have them.',
+    },
+    {
+      id: 3, name: 'Winson Ngu', topic: 'General', created_at: posted(1), parent: 2,
+      title: '', body: 'I can bring spare gloves and rubbish bags.',
+    },
+    {
+      id: 4, name: 'Daniel Tan', topic: 'General', created_at: posted(1), parent: 2,
+      title: '', body: 'Message me about a paid cleaning service and special offers.',
+      reports: [{ category: 'spam', description: 'This promotion is unrelated to the clean-up.' }],
+    },
+    {
+      id: 5, name: 'Community management', topic: 'Notice', created_at: posted(1),
+      title: 'Lift maintenance',
+      body: 'Lift B will be serviced on Friday from 10 am to noon. Please use Lift A during this time.',
+    },
+    {
+      id: 6, name: 'Mei Ling', topic: 'Lost and found', created_at: posted(0), likes: 1,
+      title: 'Keys found near the lobby',
+      body: 'A set of keys was handed to the guard. Please describe the keyring when collecting it.',
+    },
+  ];
+}
+
+const EXTRA_SANDBOX_RESIDENTS = ['Aina Rahman', 'Ravi Kumar', 'Sofia Lim', 'Jason Wong'];
+
+function sandboxResidentAddress(name: string, domain = 'gmail.com') {
+  return name.toLowerCase().replace(' ', '.') + '@' + domain;
+}
+
+export function updateSampleResidentEmails(db: Db): boolean {
+  const olderAddresses = new Map([
+    ['meiling@uts.edu.my', 'Mei Ling'],
+    ['daniel@uts.edu.my', 'Daniel Tan'],
+    ['winson@uts.edu.my', 'Winson Ngu'],
+    ...EXTRA_SANDBOX_RESIDENTS.map(name => [sandboxResidentAddress(name, 'example.com'), name] as const),
+  ]);
+  let changed = false;
+  for (const user of db.users) {
+    const previous = user.email.toLowerCase();
+    if (user.role !== 'resident' || olderAddresses.get(previous) !== user.name) continue;
+    const replacement = previous.replace(/@.+$/, '@gmail.com');
+    if (db.users.some(other => other.id !== user.id && other.email.toLowerCase() === replacement)) continue;
+    user.email = replacement;
+    changed = true;
+  }
+  return changed;
+}
+
 export function seedSandboxResidents(db: Db): boolean {
   if (db.sandboxResidentsSeeded) return false;
   let id = Math.max(...db.users.map(user => user.id));
-  for (const name of ['Aina Rahman', 'Ravi Kumar', 'Sofia Lim', 'Jason Wong']) {
-    const email = name.toLowerCase().replace(' ', '.') + '@example.com';
+  for (const name of EXTRA_SANDBOX_RESIDENTS) {
+    const email = sandboxResidentAddress(name);
     if (db.users.some(user => user.email.toLowerCase() === email)) continue;
     db.users.push({ id: ++id, name, email, role: 'resident', archived: name === 'Jason Wong', professions: [], zones: [] });
   }
@@ -68,9 +135,9 @@ function photo(label: string, hue: number, caption = "site photo"): string {
 
 const users: User[] = [
   { id: 1, name: 'Jia Ying', email: 'admin@gmail.com', phone: '+60111222333', role: 'admin', professions: [], zones: [] },
-  { id: 2, name: 'Mei Ling', email: 'meiling@uts.edu.my', phone: '+60123456789', role: 'resident', professions: [], zones: [] },
-  { id: 3, name: 'Daniel Tan', email: 'daniel@uts.edu.my', phone: '+60199887766', role: 'resident', professions: [], zones: [] },
-  { id: 4, name: 'Winson Ngu', email: 'winson@uts.edu.my', phone: '+60111222333', role: 'resident', professions: [], zones: [] },
+  { id: 2, name: 'Mei Ling', email: 'meiling@gmail.com', phone: '+60123456789', role: 'resident', professions: [], zones: [] },
+  { id: 3, name: 'Daniel Tan', email: 'daniel@gmail.com', phone: '+60199887766', role: 'resident', professions: [], zones: [] },
+  { id: 4, name: 'Winson Ngu', email: 'winson@gmail.com', phone: '+60111222333', role: 'resident', professions: [], zones: [] },
   {
     id: 10,
     name: 'Technician Lim',
@@ -366,6 +433,7 @@ export function buildSeed(): Db {
     tickets: [],
     logs: [],
     ratings: [],
+    communityPosts: seedCommunityPosts(),
     seq: { ticket: 0, log: 0, rating: 0, request: 0 },
   };
 

@@ -14,7 +14,7 @@
 
 | Role | What they can do | Local sign-in |
 | --- | --- | --- |
-| Resident · Flutter app | Report issues with photos and a map pin, track repairs, request rework, rate results, read notices and join forum discussions. | `resident@gmail.com` |
+| Resident · Flutter app | Report issues with photos, GPS and a map pin, track repairs, request rework, rate results, read notices and join forum discussions. | `resident@gmail.com` |
 | Worker · Web dashboard | Set duty status, claim work, request help or more time, and upload completion evidence. | `staff@gmail.com` |
 | Admin · Web dashboard | Assign work, decide requests, manage workers and residents, moderate posts and track overdue jobs, repair times and ratings. | `admin@gmail.com` |
 
@@ -114,7 +114,7 @@ flowchart LR
 
 ## Database
 
-The local helper creates `myhanns_local`. The source of truth is [001.sql](backend/migrations/001.sql) plus [002_changes.sql](backend/migrations/002_changes.sql). Start with an empty database. The root `backend_workflow_migration.sql` belongs to an earlier prototype and is incompatible with these migrations.
+The local helper creates `myhanns_local` using the [backend database migrations](backend/migrations/). Start with an empty database. The root `backend_workflow_migration.sql` belongs to an earlier prototype and is incompatible with these migrations.
 
 | Tables | What they store |
 | --- | --- |
@@ -135,6 +135,12 @@ Run the app tests and dashboard build from the repository root after setup.
 flutter.bat test test/widget_test.dart test/resident_flow_test.dart
 npm.cmd --prefix admin run build
 ```
+
+### 离线与手机通知
+
+- 先连网登录一次。开启飞行模式，在 App 里填好工单，点提交。工单会出现在 **My reports** 的待同步列表。恢复网络并打开 **My reports**，App 会自动重传，也可以点 **Retry**。
+- Android 后台推送需要 Firebase。用包名 `com.uts.communityservice.community_service_app` 注册 Android App，把 `google-services.json` 放进 `android/app/` 后重新打包。
+- 更新数据库后，在项目根目录运行 `composer --working-dir=backend install`。给推送进程设置与后端相同的数据库环境变量、`FCM_PROJECT_ID` 和 `GOOGLE_APPLICATION_CREDENTIALS`，再每分钟运行一次 `php backend/bin/push.php`。Firebase 服务账号文件放在仓库外。
 
 <details>
 <summary>Optional · Test the API and competing worker claims</summary>

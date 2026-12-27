@@ -9,11 +9,45 @@ String status(Data t) => reviewing(t)
 
 enum _AccountAction { edit, signOut }
 
+const _forumTopics = ['General', 'Safety', 'Lost and found', 'Suggestion'];
+const _forumTimeRanges = {
+  'All time': 0,
+  'Today': 1,
+  'Last 7 days': 7,
+  'Last 30 days': 30,
+};
+const _malaysiaOffset = Duration(hours: 8);
+final _forumTimeZone = RegExp(r'(?:z|[+-]\d{2}:?\d{2})$', caseSensitive: false);
+
+DateTime? _forumPostTime(Data post) {
+  final timestamp = post['created_at'];
+  if (timestamp is! String) return null;
+  return DateTime.tryParse(
+    _forumTimeZone.hasMatch(timestamp) ? timestamp : '${timestamp}Z',
+  );
+}
+
+DateTime _forumCutoff(int days) {
+  final today = DateTime.now().toUtc().add(_malaysiaOffset);
+  return DateTime.utc(
+    today.year,
+    today.month,
+    today.day - days + 1,
+  ).subtract(_malaysiaOffset);
+}
+
 class Home extends StatefulWidget {
   final ResidentApi api;
   final Data user;
   final Future<void> Function() clear;
-  const Home(this.api, this.user, this.clear, {super.key});
+  final bool useDeviceServices;
+  const Home(
+    this.api,
+    this.user,
+    this.clear, {
+    super.key,
+    this.useDeviceServices = true,
+  });
   @override
   State<Home> createState() => _Home();
 }
@@ -29,53 +63,89 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     setState(() => tab = next);
   }
 
-  bool loading = true, busy = false;
-  String search = '', filter = 'All', error = '';
-  List<Data> tickets = [], news = [], posts = [], alerts = [];
-  Data catalogue = {};
-  int revision = 0;
-  bool refreshing = false;
+  bool busy = false;
+  String search = '', filter = 'All';
+  String forumQuery = '';
+  String? forumTopic;
+  String forumTime = _forumTimeRanges.keys.first;
+  bool forumHot = false;
+  int forumSearchKey = 0;
+  final discussionTitle = TextEditingController();
+  final discussionBody = TextEditingController();
+  String discussionTopic = _forumTopics.first;
+  String discussionError = '';
+  bool choosingDiscussionTopic = false;
+  bool postingDiscussion = false;
+  late final offline = widget.useDeviceServices
+      ? ResidentOfflineStore(user['id'])
+      : null;
+  late final dashboard = ResidentDashboard(api, offline);
+  ResidentPush? push;
+  StreamSubscription<ResidentDashboardState>? _inboxChanges;
+  List<Data> get tickets => dashboard.state.tickets;
+  List<Data> get news => dashboard.state.news;
+  List<Data> get posts => dashboard.state.posts;
+  List<Data> get alerts => dashboard.state.alerts;
+  Data get catalogue => dashboard.state.catalogue;
   @override
   ResidentApi get updatesApi => api;
   @override
-  bool get updatesPaused => busy || refreshing || loading;
+  bool get updatesPaused =>
+      busy || dashboard.refreshing || dashboard.state.loading;
   @override
-  Future<void> reloadVisibleData() => refresh(background: true);
+  Future<void> reloadVisibleData() => dashboard.refresh(background: true);
+
+  @override
+  Future<bool> onServerReachable() {
+    final service = push;
+    if (service != null) unawaited(service.sync());
+    return dashboard.sync();
+  }
 
   @override
   void initState() {
     super.initState();
-    refresh();
+    if (widget.useDeviceServices) {
+      final service = ResidentPush(api, user['id'], (ticketId) {
+        if (!mounted) return;
+        if (ticketId == null) {
+          select(4);
+        } else {
+          unawaited(open(ticketId));
+        }
+      });
+      push = service;
+      _inboxChanges = dashboard.stream.listen((state) {
+        if (!state.loading && !state.offline && state.error.isEmpty) {
+          service.updateInbox(state.alerts);
+          service.updateTickets(state.tickets);
+        }
+      });
+      unawaited(service.start(user['alerts'] == true));
+    }
+    unawaited(dashboard.start());
   }
 
-  Future<void> refresh({bool background = false}) async {
-    refreshing = true;
-    final id = ++revision;
+  @override
+  void dispose() {
+    discussionTitle.dispose();
+    discussionBody.dispose();
+    unawaited(_inboxChanges?.cancel());
+    push?.close();
+    unawaited(dashboard.close());
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    await dashboard.refresh();
+    if (!dashboard.state.offline) await sendQueued();
+  }
+
+  Future<void> sendQueued({String? retry}) async {
     try {
-      final values = await Future.wait<dynamic>([
-        api.list('/tickets'),
-        api.call('/catalogue'),
-        api.list('/announcements'),
-        api.list('/forum'),
-        api.list('/notifications'),
-      ]);
-      if (!mounted || id != revision) return;
-      setState(() {
-        tickets = values[0];
-        catalogue = values[1];
-        news = values[2];
-        posts = values[3];
-        alerts = values[4];
-        error = '';
-      });
+      if (await dashboard.sync(retry: retry)) await dashboard.refresh();
     } catch (e) {
-      if (background) rethrow;
-      if (mounted && id == revision) setState(() => error = e.toString());
-    } finally {
-      if (mounted && id == revision) {
-        refreshing = false;
-        if (loading) setState(() => loading = false);
-      }
+      if (mounted) message(context, e);
     }
   }
 
@@ -94,15 +164,21 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     }
     final id = await Navigator.push<int>(
       context,
-      MaterialPageRoute(builder: (_) => Report(api, catalogue, user['id'])),
+      MaterialPageRoute(
+        builder: (_) => Report(api, catalogue, user['id'], offline: offline),
+      ),
     );
-    if (mounted && id != null) {
+    if (!mounted || id == null) return;
+    if (id > 0) {
       await open(id);
+      return;
     }
+    await dashboard.updateQueue();
+    if (mounted) select(1);
   }
 
-  Future<void> mutate(String path, Data data, {String method = 'POST'}) async {
-    if (busy) return;
+  Future<bool> mutate(String path, Data data, {String method = 'POST'}) async {
+    if (busy) return false;
     setState(() => busy = true);
     try {
       final action = path.split('/').last;
@@ -117,7 +193,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       } else {
         await foreground(context, work);
       }
-      if (!mounted) return;
+      if (!mounted) return false;
       if (operation != null) {
         message(context, switch (action) {
           'hide' => 'Message removed',
@@ -125,8 +201,10 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         });
       }
       await refresh();
+      return true;
     } catch (e) {
       if (mounted) message(context, e);
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -183,65 +261,129 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       ),
     ),
   );
-  List<Widget> home() => [
-    Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [navy, Color(0xff1f3270)],
+
+  void showReports(String nextFilter) {
+    filter = nextFilter;
+    search = '';
+    select(1);
+  }
+
+  Widget reportHero() => Material(
+    color: navy,
+    borderRadius: BorderRadius.circular(24),
+    clipBehavior: Clip.antiAlias,
+    child: Ink(
+      decoration: const BoxDecoration(
+        image: DecorationImage(
+          image: AssetImage(communityCourtyard),
+          fit: BoxFit.cover,
+          alignment: Alignment(0, -.25),
+          colorFilter: ColorFilter.mode(Color(0x220a1930), BlendMode.srcOver),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: _SpringPress(
+        child: InkWell(
+          onTap: report,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 18, 24),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.add_a_photo_outlined,
+                        color: Color(0xffc8e1ff),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Report an issue',
+                        style: titleStyle.copyWith(
+                          fontSize: 25,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      const Text(
+                        'Send a photo and location to management.',
+                        style: TextStyle(color: Color(0xffe1ebf4), height: 1.4),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+                const CircleAvatar(
+                  radius: 21,
+                  backgroundColor: Colors.white,
+                  foregroundColor: navy,
+                  child: Icon(Icons.arrow_forward_rounded, size: 21),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget overview() {
+    final counts = [
+      ('Active', tickets.where(active).length, Icons.build_outlined),
+      ('Review', tickets.where(reviewing).length, Icons.fact_check_outlined),
+      (
+        'Completed',
+        tickets.where((t) => t['status'] == 'completed').length,
+        Icons.task_alt,
+      ),
+    ];
+    return Material(
+      color: tint,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.apartment_rounded,
-                color: Color(0xffa9c6ff),
-                size: 18,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Resident services',
-                  style: secondary.copyWith(
-                    color: const Color(0xffc3d7ff),
-                    fontWeight: FontWeight.w600,
+          for (final (label, count, icon) in counts)
+            Expanded(
+              child: InkWell(
+                onTap: () => showReports(label),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 12,
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(icon, color: blue, size: 20),
+                      const SizedBox(height: 4),
+                      _RollingCount(count),
+                      Text(
+                        label,
+                        textAlign: TextAlign.center,
+                        style: secondary.copyWith(fontSize: 12),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            "Hello, ${user['name']}",
-            style: titleStyle.copyWith(fontSize: 26, color: Colors.white),
-          ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: report,
-            icon: const Icon(Icons.add),
-            label: const Text('Report an issue'),
-          ),
+            ),
         ],
       ),
-    ),
+    );
+  }
+
+  List<Widget> home() => [
+    reportHero(),
+    heading('Report overview'),
+    overview(),
+    const SizedBox(height: 10),
     if (tickets.any(reviewing)) heading('Ready for your review'),
     ...tickets.where(reviewing).map(row),
     Row(
       children: [
         Expanded(child: heading('Active reports')),
         TextButton(
-          onPressed: () {
-            filter = 'Active';
-            search = '';
-            select(1);
-          },
+          onPressed: () => showReports('Active'),
           child: Text('View all (${tickets.where(active).length})'),
         ),
       ],
@@ -282,6 +424,54 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       ]),
   ];
   int searchKey = 0;
+
+  Widget feedSearch({
+    required String label,
+    required Key key,
+    required String value,
+    required ValueChanged<String> onChanged,
+    required VoidCallback onClear,
+  }) => KeyedSubtree(
+    key: key,
+    child: field(
+      label,
+      onChanged,
+      initial: value,
+      icon: Icons.search,
+      suffix: value.isEmpty
+          ? null
+          : IconButton(
+              tooltip: 'Clear search',
+              icon: const Icon(Icons.close),
+              onPressed: onClear,
+            ),
+    ),
+  );
+
+  Widget feedFilters({
+    required List<String> options,
+    required String selected,
+    required ValueChanged<String> onSelected,
+  }) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final label in options)
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
+            child: ChoiceChip(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+              showCheckmark: false,
+              label: Text(label),
+              selected: selected == label,
+              onSelected: (_) => onSelected(label),
+            ),
+          ),
+      ],
+    ),
+  );
+
   List<Widget> reports() {
     final filtered = tickets.where(
       (t) =>
@@ -297,52 +487,40 @@ class _Home extends State<Home> with LiveUpdates<Home> {
           },
     );
     return [
-      KeyedSubtree(
+      for (final report in dashboard.state.queued)
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.cloud_upload_outlined),
+            title: Text(report.data['title']),
+            subtitle: Text(
+              report.error ?? 'Saved on this phone. Waiting to sync.',
+            ),
+            trailing: TextButton(
+              onPressed: () => sendQueued(retry: report.nonce),
+              child: const Text('Retry'),
+            ),
+          ),
+        ),
+      feedSearch(
+        label: 'Search title or number',
         key: ValueKey(searchKey),
-        child: field(
-          'Search title or number',
-          (v) => setState(() => search = v),
-          initial: search,
-          icon: Icons.search,
-          suffix: search.isEmpty
-              ? null
-              : IconButton(
-                  tooltip: 'Clear search',
-                  icon: const Icon(Icons.close),
-                  onPressed: () {
-                    FocusScope.of(context).unfocus();
-                    setState(() {
-                      search = '';
-                      searchKey++;
-                    });
-                  },
-                ),
-        ),
+        value: search,
+        onChanged: (value) => setState(() => search = value),
+        onClear: () {
+          FocusScope.of(context).unfocus();
+          setState(() {
+            search = '';
+            searchKey++;
+          });
+        },
       ),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final f in ['All', 'Active', 'Review', 'Completed', 'Closed'])
-              Padding(
-                padding: const EdgeInsets.only(right: 5),
-                child: ChoiceChip(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 7,
-                  ),
-                  labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                  showCheckmark: false,
-                  label: Text(f),
-                  selected: filter == f,
-                  onSelected: (_) => setState(() => filter = f),
-                ),
-              ),
-          ],
-        ),
+      feedFilters(
+        options: const ['All', 'Active', 'Review', 'Completed', 'Closed'],
+        selected: filter,
+        onSelected: (value) => setState(() => filter = value),
       ),
       const SizedBox(height: 14),
-      if (filtered.isEmpty)
+      if (filtered.isEmpty && dashboard.state.queued.isEmpty)
         emptyView(
           Icons.search_off,
           'No reports match this view.',
@@ -361,181 +539,314 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     ];
   }
 
-  Future<void> compose() async {
-    String title = '', body = '', topic = 'General', failure = '';
-    bool sending = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (c) => StatefulBuilder(
-        builder: (context, update) {
-          return PopScope(
-            canPop: !sending,
-            child: AlertDialog(
-              title: const Text('New discussion'),
-              scrollable: true,
-              content: SizedBox(
-                width: 420,
-                child: AbsorbPointer(
-                  absorbing: sending,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      PopupMenuButton<String>(
-                        tooltip: 'Choose topic',
-                        position: PopupMenuPosition.under,
-                        offset: const Offset(0, 6),
-                        color: Colors.white,
-                        surfaceTintColor: Colors.transparent,
-                        elevation: 0,
-                        shadowColor: Colors.transparent,
-                        shape: cardShape,
-                        popUpAnimationStyle: reduced(context)
-                            ? AnimationStyle.noAnimation
-                            : null,
-                        constraints: BoxConstraints.tightFor(
-                          width: math.min(
-                            420,
-                            math.max(
-                              100,
-                              MediaQuery.sizeOf(context).width - 80,
-                            ),
-                          ),
-                        ),
-                        onSelected: (v) => update(() => topic = v),
-                        itemBuilder: (_) => [
-                          for (final t in [
-                            'General',
-                            'Safety',
-                            'Lost and found',
-                            'Suggestion',
-                          ])
-                            PopupMenuItem(
-                              value: t,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              child: Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: topic == t ? blue : Colors.white,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Text(
-                                  t,
-                                  style: TextStyle(
-                                    color: topic == t ? Colors.white : muted,
-                                    fontWeight: topic == t
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                        child: InputDecorator(
-                          decoration: const InputDecoration(
-                            labelText: 'Topic',
-                            suffixIcon: Icon(Icons.arrow_drop_down),
-                          ),
-                          child: Text(topic, style: secondary),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      field(
-                        'Title',
-                        (v) => update(() => title = v),
+  Future<void> postDiscussion() async {
+    final title = discussionTitle.text.trim();
+    final body = discussionBody.text.trim();
+    if (postingDiscussion || title.isEmpty || body.isEmpty) return;
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      postingDiscussion = true;
+      discussionError = '';
+    });
+    try {
+      await foreground(
+        context,
+        api.call(
+          '/forum',
+          data: {'title': title, 'body': body, 'topic': discussionTopic},
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          postingDiscussion = false;
+          discussionError = error.toString();
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    discussionTitle.clear();
+    discussionBody.clear();
+    setState(() {
+      postingDiscussion = false;
+      discussionTopic = _forumTopics.first;
+      choosingDiscussionTopic = false;
+    });
+    message(context, 'Discussion posted');
+    await refresh();
+  }
+
+  Widget discussionComposer() {
+    final hasTitle = discussionTitle.text.trim().isNotEmpty;
+    final showMessage = hasTitle || discussionBody.text.isNotEmpty;
+    final canPost =
+        !postingDiscussion && hasTitle && discussionBody.text.trim().isNotEmpty;
+    final duration = reduced(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 260);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 7),
+                  child: _avatar(user['name']),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Material(
+                    color: canvas,
+                    clipBehavior: Clip.antiAlias,
+                    borderRadius: BorderRadius.circular(20),
+                    child: Semantics(
+                      label: 'Discussion title',
+                      child: _discussionField(
+                        discussionTitle,
+                        'Share something…',
                         limit: 140,
                       ),
-                      field(
-                        'Message',
-                        (v) => update(() => body = v),
-                        lines: 4,
-                        limit: 3000,
-                      ),
-                      if (sending)
-                        LinearProgressIndicator(
-                          value: reduced(context) ? 0 : null,
-                          semanticsLabel: 'Posting discussion',
-                        ),
-                      if (failure.isNotEmpty) problem(failure),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: sending ? null : () => Navigator.pop(c),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed:
-                      sending || title.trim().isEmpty || body.trim().isEmpty
-                      ? null
-                      : () async {
-                          update(() {
-                            sending = true;
-                            failure = '';
-                          });
-                          try {
-                            await foreground(
-                              context,
-                              api.call(
-                                '/forum',
-                                data: {
-                                  'title': title,
-                                  'body': body,
-                                  'topic': topic,
-                                },
-                              ),
-                            );
-                            if (!c.mounted) return;
-                            Navigator.pop(c);
-                            if (mounted) {
-                              message(this.context, 'Discussion posted');
-                              await refresh();
-                            }
-                          } catch (e) {
-                            if (c.mounted) {
-                              update(() {
-                                sending = false;
-                                failure = e.toString();
-                              });
-                            }
-                          }
-                        },
-                  child: Text(sending ? 'Posting…' : 'Post'),
+                const SizedBox(width: 8),
+                _SpringPress(
+                  enabled: canPost,
+                  child: IconButton.filled(
+                    tooltip: 'Post discussion',
+                    onPressed: canPost ? postDiscussion : null,
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                  ),
                 ),
               ],
             ),
-          );
-        },
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: postingDiscussion
+                    ? null
+                    : () {
+                        FocusScope.of(context).unfocus();
+                        setState(
+                          () => choosingDiscussionTopic =
+                              !choosingDiscussionTopic,
+                        );
+                      },
+                icon: Icon(
+                  choosingDiscussionTopic
+                      ? Icons.expand_less
+                      : Icons.expand_more,
+                  size: 18,
+                ),
+                iconAlignment: IconAlignment.end,
+                label: Text(discussionTopic),
+              ),
+            ),
+            if (choosingDiscussionTopic)
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final topic in _forumTopics)
+                    ChoiceChip(
+                      label: Text(topic),
+                      selected: topic == discussionTopic,
+                      onSelected: postingDiscussion
+                          ? null
+                          : (_) => setState(() {
+                              discussionTopic = topic;
+                              choosingDiscussionTopic = false;
+                            }),
+                    ),
+                ],
+              ),
+            AnimatedSize(
+              key: const ValueKey('discussion-message-reveal'),
+              alignment: Alignment.topCenter,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              child: showMessage
+                  ? Column(
+                      children: [
+                        const Divider(height: 1, color: line),
+                        _discussionField(
+                          discussionBody,
+                          'Message',
+                          limit: 3000,
+                          lines: 4,
+                          focusedBorder: const UnderlineInputBorder(
+                            borderSide: BorderSide(color: blue),
+                          ),
+                        ),
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            if (postingDiscussion)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(
+                  value: reduced(context) ? 0 : null,
+                  semanticsLabel: 'Posting discussion',
+                ),
+              ),
+            if (discussionError.isNotEmpty) problem(discussionError),
+          ],
+        ),
       ),
     );
   }
 
-  Future<void> reply(Data post) async {
-    final sent = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      enableDrag: false,
-      isDismissible: false,
-      backgroundColor: Colors.white,
-      clipBehavior: Clip.antiAlias,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+  Widget _forumPicker(
+    BuildContext context, {
+    required String selected,
+    required Iterable<String> options,
+    required String tooltip,
+    required IconData icon,
+    required ValueChanged<String> onSelected,
+  }) => PopupMenuButton<String>(
+    tooltip: tooltip,
+    position: PopupMenuPosition.under,
+    offset: const Offset(0, 5),
+    color: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    shape: cardShape.copyWith(
+      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)),
+    ),
+    popUpAnimationStyle: reduced(context) ? AnimationStyle.noAnimation : null,
+    onSelected: onSelected,
+    itemBuilder: (_) => [
+      for (final option in options)
+        PopupMenuItem(
+          value: option,
+          child: Row(
+            children: [
+              Expanded(child: Text(option)),
+              if (selected == option)
+                const Icon(Icons.check, size: 18, color: blue),
+            ],
+          ),
+        ),
+    ],
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      constraints: const BoxConstraints(minHeight: 44),
+      decoration: BoxDecoration(
+        color: tint,
+        borderRadius: BorderRadius.circular(20),
       ),
-      builder: (_) => _ReplySheet(
-        post,
-        user,
-        posts
-            .where((x) => x['parent'] == post['id'])
-            .toList()
-            .reversed
-            .toList(),
-        api,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: blue, size: 17),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              selected,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: secondary.copyWith(
+                color: blue,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const Icon(Icons.expand_more, color: blue, size: 17),
+        ],
+      ),
+    ),
+  );
+
+  Widget _discussionField(
+    TextEditingController controller,
+    String label, {
+    required int limit,
+    int lines = 1,
+    InputBorder focusedBorder = InputBorder.none,
+  }) => TextFormField(
+    controller: controller,
+    onChanged: (_) => setState(() {}),
+    readOnly: postingDiscussion,
+    minLines: lines,
+    maxLines: lines,
+    maxLength: limit,
+    style: secondary.copyWith(color: ink, fontSize: 16),
+    buildCounter:
+        (context, {required currentLength, required isFocused, maxLength}) =>
+            isFocused || currentLength > 0
+            ? Text(
+                '$currentLength/$maxLength',
+                style: secondary.copyWith(fontSize: 11),
+              )
+            : null,
+    decoration: InputDecoration(
+      hintText: label,
+      alignLabelWithHint: true,
+      filled: false,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: focusedBorder,
+      contentPadding: const EdgeInsets.fromLTRB(14, 15, 14, 12),
+    ),
+  );
+
+  List<Data> repliesFor(Data post) => posts
+      .where((item) => item['parent'] == post['id'])
+      .toList()
+      .reversed
+      .toList();
+
+  Future<void> reply(Data post) async {
+    if (busy) return;
+    final motion = !reduced(context);
+    final sent = await showGeneralDialog<bool>(
+      context: context,
+      barrierColor: Colors.black54,
+      useRootNavigator: false,
+      transitionDuration: motion
+          ? const Duration(milliseconds: 370)
+          : Duration.zero,
+      transitionBuilder: (_, animation, _, child) => SlideTransition(
+        position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(
+          animation.drive(
+            CurveTween(
+              curve: animation.status == AnimationStatus.reverse
+                  ? Curves.easeOutCubic
+                  : _settle,
+            ),
+          ),
+        ),
+        child: child,
+      ),
+      pageBuilder: (_, _, _) => SafeArea(
+        bottom: false,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Material(
+              color: Colors.white,
+              clipBehavior: Clip.antiAlias,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
+              child: _ReplySheet(
+                post,
+                user,
+                repliesFor(post),
+                api,
+                (reply, onRemoved) => moderation(reply, onRemoved: onRemoved),
+              ),
+            ),
+          ),
+        ),
       ),
     );
     if (mounted && sent == true) {
@@ -544,114 +855,290 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     }
   }
 
-  List<Widget> forum() => [
-    FilledButton.icon(
-      style: largeAction,
-      onPressed: compose,
-      icon: const Icon(Icons.edit_outlined),
-      label: const Text('New discussion'),
-    ),
-    const SizedBox(height: 16),
-    if (posts.isEmpty) const Text('Start the first discussion.'),
-    for (final p in posts.where((p) => p['parent'] == null))
-      panel([
-        Row(
-          children: [
-            symbol(Icons.forum_outlined),
-            const SizedBox(width: 10),
-            Expanded(
+  List<Widget> forum() {
+    final term = forumQuery.trim().toLowerCase();
+    final days = _forumTimeRanges[forumTime]!;
+    final cutoff = days == 0 ? null : _forumCutoff(days);
+    final replyCounts = <int, int>{};
+    for (final post in posts) {
+      final parent = post['parent'];
+      if (parent is int)
+        replyCounts.update(parent, (count) => count + 1, ifAbsent: () => 1);
+    }
+    int score(Data post) =>
+        (int.tryParse('${post['likes']}') ?? 0) +
+        (replyCounts[post['id']] ?? 0);
+    int postedAt(Data post) =>
+        _forumPostTime(post)?.millisecondsSinceEpoch ?? 0;
+    final filtered = posts
+        .where(
+          (post) =>
+              post['parent'] == null &&
+              (forumTopic == null || post['topic'] == forumTopic) &&
+              (cutoff == null ||
+                  (_forumPostTime(post)?.compareTo(cutoff) ?? -1) >= 0) &&
+              [post['title'], post['body'], post['name']]
+                  .whereType<String>()
+                  .any((value) => value.toLowerCase().contains(term)),
+        )
+        .toList();
+    if (forumHot) {
+      filtered.sort((a, b) {
+        final engagement = score(b).compareTo(score(a));
+        if (engagement != 0) return engagement;
+        final recency = postedAt(b).compareTo(postedAt(a));
+        return recency != 0
+            ? recency
+            : (b['id'] as int).compareTo(a['id'] as int);
+      });
+    }
+    final filtersActive =
+        term.isNotEmpty || forumTopic != null || cutoff != null;
+    return [
+      discussionComposer(),
+      feedSearch(
+        key: ValueKey(('forum-search', forumSearchKey)),
+        label: 'Search discussions',
+        value: forumQuery,
+        onChanged: (value) => setState(() => forumQuery = value),
+        onClear: () {
+          FocusScope.of(context).unfocus();
+          setState(() {
+            forumQuery = '';
+            forumSearchKey++;
+          });
+        },
+      ),
+      feedFilters(
+        options: const ['All', ..._forumTopics],
+        selected: forumTopic ?? 'All',
+        onSelected: (value) =>
+            setState(() => forumTopic = value == 'All' ? null : value),
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _forumPicker(
+            context,
+            selected: forumTime,
+            options: _forumTimeRanges.keys,
+            tooltip: 'Filter discussions by time',
+            icon: Icons.calendar_today_outlined,
+            onSelected: (value) => setState(() => forumTime = value),
+          ),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Latest')),
+              ButtonSegment(value: true, label: Text('Hot')),
+            ],
+            selected: {forumHot},
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              foregroundColor: muted,
+              selectedForegroundColor: Colors.white,
+              selectedBackgroundColor: blue,
+              side: const BorderSide(color: line),
+            ),
+            onSelectionChanged: (value) =>
+                setState(() => forumHot = value.single),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      if (filtered.isEmpty)
+        emptyView(
+          filtersActive ? Icons.search_off : Icons.forum_outlined,
+          filtersActive
+              ? 'No discussions match your search or filters.'
+              : 'Start the first discussion.',
+          action: filtersActive
+              ? TextButton(
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    setState(() {
+                      forumTopic = null;
+                      forumQuery = '';
+                      forumTime = _forumTimeRanges.keys.first;
+                      forumSearchKey++;
+                    });
+                  },
+                  child: const Text('Reset filters'),
+                )
+              : null,
+        ),
+      for (final post in filtered)
+        forumPost(post, replyCounts[post['id']] ?? 0),
+    ];
+  }
+
+  Widget forumPost(Data post, int replyCount) {
+    final liked = post['liked'] == 1;
+    final open = busy ? null : () => reply(post);
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 2),
+            child: Row(
+              children: [
+                _avatar(post['name']),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        post['name'],
+                        style: titleStyle.copyWith(fontSize: 16),
+                      ),
+                      Text(
+                        localTime(post['created_at']),
+                        style: secondary.copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                moderation(post),
+              ],
+            ),
+          ),
+          InkWell(
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("${p['name']} · ${p['topic']}", style: actionText),
-                  Text(localTime(p['created_at']), style: secondary),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tint,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        post['topic'],
+                        style: const TextStyle(
+                          color: blue,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(post['title'], style: titleStyle.copyWith(fontSize: 18)),
+                  const SizedBox(height: 4),
+                  Text(
+                    post['body'],
+                    style: const TextStyle(fontSize: 16, height: 1.45),
+                  ),
                 ],
               ),
             ),
-          ],
-        ),
-        heading(p['title']),
-        Text(p['body'], style: const TextStyle(fontSize: 17, height: 1.5)),
-        const Divider(),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            TextButton.icon(
-              style: forumAction,
-              onPressed: busy
-                  ? null
-                  : () => mutate("/forum/${p['id']}/like", {}),
-              icon: Icon(
-                p['liked'] == 1 ? Icons.favorite : Icons.favorite_border,
-              ),
-              label: Text("${p['likes']}"),
-            ),
-            TextButton.icon(
-              style: forumAction,
-              onPressed: busy ? null : () => reply(p),
-              icon: const Icon(Icons.chat_bubble_outline, size: 22),
-              label: const Text('Reply'),
-            ),
-            moderation(p),
-          ],
-        ),
-        const SizedBox(height: 8),
-        for (final reply
-            in posts.where((x) => x['parent'] == p['id']).toList().reversed)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(reply['name'], style: actionText),
-            subtitle: Text(
-              reply['body'],
-              style: secondary.copyWith(fontSize: 16),
-            ),
-            trailing: moderation(reply),
           ),
-      ]),
-  ];
-  Widget moderation(Data p) {
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Wrap(
+              spacing: 4,
+              children: [
+                Tooltip(
+                  message: liked ? 'Unlike post' : 'Like post',
+                  child: TextButton.icon(
+                    style: forumAction,
+                    onPressed: busy
+                        ? null
+                        : () => mutate("/forum/${post['id']}/like", {}),
+                    icon: Icon(
+                      liked ? Icons.favorite : Icons.favorite_border,
+                      color: liked ? danger : null,
+                    ),
+                    label: Text("${post['likes']}"),
+                  ),
+                ),
+                Tooltip(
+                  message: 'View replies',
+                  child: TextButton.icon(
+                    style: forumAction,
+                    onPressed: open,
+                    icon: const Icon(Icons.chat_bubble_outline, size: 22),
+                    label: Text('$replyCount'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget moderation(Data p, {VoidCallback? onRemoved}) {
     final own = p['author'] == user['id'];
-    final label = own ? 'Remove' : 'Flag';
-    return TextButton(
-      style: TextButton.styleFrom(
-        minimumSize: const Size(64, 52),
-        textStyle: actionText,
-        foregroundColor: own ? danger : muted,
+    if (!own) {
+      return IconButton(
+        tooltip: 'Report message',
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(48),
+          foregroundColor: muted,
+          backgroundColor: canvas,
+        ),
+        onPressed: busy
+            ? null
+            : () async {
+                final reported = await showDialog<bool>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => _ForumReportDialog(api: api, postId: p['id']),
+                );
+                if (mounted && reported == true)
+                  message(context, 'Sent to management');
+              },
+        icon: const Icon(Icons.flag_outlined),
+      );
+    }
+    final onPressed = busy
+        ? null
+        : () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (c) => AlertDialog(
+                scrollable: true,
+                title: _dismissibleTitle(c, 'Remove this message?'),
+                titlePadding: _dismissibleTitlePadding,
+                actions: [
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: danger),
+                    onPressed: () => Navigator.pop(c, true),
+                    child: const Text('Remove'),
+                  ),
+                ],
+              ),
+            );
+            if (ok == true && mounted) {
+              final changed = await mutate("/forum/${p['id']}/hide", {
+                'reason': 'Author removed',
+              });
+              if (changed) onRemoved?.call();
+            }
+          };
+    return IconButton(
+      tooltip: 'Remove message',
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(48),
+        foregroundColor: danger,
         backgroundColor: canvas,
       ),
-      onPressed: busy
-          ? null
-          : () async {
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  scrollable: true,
-                  title: Text(
-                    own
-                        ? 'Remove this message?'
-                        : 'Report this message to management?',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: danger),
-                      onPressed: () => Navigator.pop(c, true),
-                      child: Text(label),
-                    ),
-                  ],
-                ),
-              );
-              if (ok == true && mounted) {
-                await mutate("/forum/${p['id']}/${own ? 'hide' : 'report'}", {
-                  'reason': 'Author removed',
-                });
-              }
-            },
-      child: Text(label),
+      onPressed: onPressed,
+      icon: const Icon(Icons.delete_outline),
     );
   }
 
@@ -662,6 +1149,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     );
     if (!mounted || updated == null) return;
     setState(() => user = updated);
+    unawaited(push?.configure(user['alerts'] == true));
     message(context, 'Profile updated');
     await refresh();
   }
@@ -672,6 +1160,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       operation = 'Signing out…';
     });
     try {
+      unawaited(push?.unregister());
       await foreground(context, api.call('/auth/logout', data: {}));
     } catch (e) {
       if (mounted) {
@@ -794,7 +1283,13 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       ),
   ];
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      BlocBuilder<ResidentDashboard, ResidentDashboardState>(
+        bloc: dashboard,
+        builder: buildDashboard,
+      );
+
+  Widget buildDashboard(BuildContext context, ResidentDashboardState state) {
     final count = alerts.where((a) => a['seen'] == 0).length;
     return working(
       operation,
@@ -828,17 +1323,31 @@ class _Home extends State<Home> with LiveUpdates<Home> {
           ),
           body: Arrival(
             key: ValueKey(tab),
-            child: loading
+            child: state.loading
                 ? const BrandLoader('Loading your community…')
                 : RefreshIndicator(
                     onRefresh: refresh,
                     child: ListView(
                       key: PageStorageKey(tab),
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
+                      padding: EdgeInsets.fromLTRB(
+                        math.max(
+                          16,
+                          (MediaQuery.sizeOf(context).width - 640) / 2,
+                        ),
+                        12,
+                        math.max(
+                          16,
+                          (MediaQuery.sizeOf(context).width - 640) / 2,
+                        ),
+                        16,
+                      ),
                       children: [
-                        if (error.isNotEmpty) problem(error, retry: refresh),
-                        if (error.isEmpty || catalogue.isNotEmpty)
+                        if (state.error.isNotEmpty)
+                          problem(state.error, retry: refresh),
+                        if (state.error.isEmpty ||
+                            catalogue.isNotEmpty ||
+                            state.queued.isNotEmpty)
                           ...switch (tab) {
                             1 => reports(),
                             3 => forum(),
@@ -849,37 +1358,19 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                     ),
                   ),
           ),
-          bottomNavigationBar: DecoratedBox(
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: line)),
-            ),
-            child: NavigationBar(
-              selectedIndex: tab == 4 ? previousTab : tab,
-              onDestinationSelected: (i) {
-                if (i == 2) {
-                  report();
-                  return;
-                }
-                select(i);
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  label: 'Home',
+          bottomNavigationBar: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.fromLTRB(14, 5, 14, 8),
+            child: Align(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: _ResidentNav(
+                  selected: tab == 4 ? previousTab : tab,
+                  onSelect: select,
+                  onReport: report,
                 ),
-                NavigationDestination(
-                  icon: Icon(Icons.receipt_long_outlined),
-                  label: 'My reports',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.add_circle, size: 36, color: blue),
-                  label: 'Report',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.forum_outlined),
-                  label: 'Forum',
-                ),
-              ],
+              ),
             ),
           ),
         ),

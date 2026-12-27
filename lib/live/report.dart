@@ -4,7 +4,8 @@ class Report extends StatefulWidget {
   final ResidentApi api;
   final Data catalogue;
   final int uid;
-  const Report(this.api, this.catalogue, this.uid, {super.key});
+  final ResidentOfflineStore? offline;
+  const Report(this.api, this.catalogue, this.uid, {super.key, this.offline});
   @override
   State<Report> createState() => _Report();
 }
@@ -16,6 +17,10 @@ class _Report extends State<Report> {
   List<XFile> files = [];
   bool busy = true;
   String error = '';
+  bool locating = false;
+  bool requestedInitialLocation = false;
+  String? locationHint;
+  int addressField = 0, mapPosition = 0;
   Future<void> writes = Future.value();
   String nonce = DateTime.now().microsecondsSinceEpoch.toString();
   List<Data> get categories =>
@@ -86,6 +91,70 @@ class _Report extends State<Report> {
     }
   }
 
+  Future<void> locate({bool ask = true}) async {
+    if (locating) return;
+    final previousPin = (draft['lat'], draft['lng']);
+    final previousAddress = draft['location_desc'];
+    setState(() {
+      locating = true;
+      locationHint = null;
+    });
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (mounted)
+          locationHint = 'Turn on location or place the pin manually.';
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && ask) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        if (mounted)
+          locationHint = 'You can enter a landmark or place the pin manually.';
+        return;
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+      if (!mounted || step != 1 || previousPin != (draft['lat'], draft['lng']))
+        return;
+      mapPosition++;
+      update({'lat': position.latitude, 'lng': position.longitude});
+      if ((previousAddress ?? '').toString().trim().isNotEmpty) return;
+      final places = await Geocoding()
+          .placemarkFromCoordinates(position.latitude, position.longitude)
+          .timeout(const Duration(seconds: 5));
+      if (!mounted ||
+          step != 1 ||
+          draft['location_desc'] != previousAddress ||
+          (draft['lat'], draft['lng']) !=
+              (position.latitude, position.longitude))
+        return;
+      final place = places.firstOrNull;
+      final address = [place?.street, place?.locality, place?.postalCode]
+          .whereType<String>()
+          .map((part) => part.trim())
+          .where((part) => part.isNotEmpty)
+          .toSet()
+          .join(', ');
+      if (address.isEmpty) return;
+      addressField++;
+      update({'location_desc': address.characters.take(255).toString()});
+    } catch (_) {
+      if (mounted)
+        locationHint = draft['lat'] == null
+            ? 'Could not get your location. You can place the pin manually.'
+            : 'You can type a landmark if the address is unavailable.';
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
+
   void back() {
     if (busy) return;
     if (step == 0) {
@@ -119,6 +188,10 @@ class _Report extends State<Report> {
         error = '';
         step++;
       });
+      if (step == 1 && draft['lat'] == null && !requestedInitialLocation) {
+        requestedInitialLocation = true;
+        unawaited(locate());
+      }
       return;
     }
     setState(() {
@@ -132,18 +205,33 @@ class _Report extends State<Report> {
         builder: (_) => _SubmissionDialog((progress) async {
           await writes;
           if (!mounted) throw ApiFailure('Report closed.');
-          final result = await widget.api.call(
-            '/tickets',
-            data: {...draft}..removeWhere((k, v) => v == null),
-            photos: files,
-            nonce: nonce,
-            onUpload: progress,
-          );
-          final ticket = result['ticket'] as Data?;
-          if (ticket == null ||
-              ticket['ticket_no'] == null ||
-              ticket['id'] is! int) {
-            throw ApiFailure('Missing report number. Retry.');
+          final data = {...draft}..removeWhere((k, v) => v == null);
+          final session = widget.api.token;
+          Data ticket;
+          try {
+            final result = await widget.api.call(
+              '/tickets',
+              data: data,
+              photos: files,
+              nonce: nonce,
+              onUpload: progress,
+            );
+            final confirmed = result['ticket'] as Data?;
+            if (confirmed == null ||
+                confirmed['ticket_no'] == null ||
+                confirmed['id'] is! int) {
+              throw ApiFailure('Missing report number. Retry.');
+            }
+            ticket = confirmed;
+          } on ApiFailure catch (error) {
+            final offline = widget.offline;
+            if (offline == null ||
+                !error.canRetry ||
+                session == null ||
+                session != widget.api.token)
+              rethrow;
+            await offline.enqueue(nonce, data, files);
+            ticket = {'id': 0};
           }
           try {
             await vault.delete(key: key);
@@ -185,7 +273,11 @@ class _Report extends State<Report> {
             builder: (context, box) {
               final compact = box.maxHeight < 300;
               final header = Container(
-                color: Colors.white,
+                decoration: const BoxDecoration(
+                  color: tint,
+                  borderRadius: BorderRadius.all(Radius.circular(18)),
+                ),
+                margin: const EdgeInsets.fromLTRB(16, 2, 16, 8),
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
                 child: Column(
                   children: [
@@ -237,9 +329,12 @@ class _Report extends State<Report> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (error.isNotEmpty) problem(error),
-                    FilledButton(
-                      onPressed: busy ? null : next,
-                      child: Text(step == 2 ? 'Submit report' : 'Continue'),
+                    _SpringPress(
+                      enabled: !busy,
+                      child: FilledButton(
+                        onPressed: busy ? null : next,
+                        child: Text(step == 2 ? 'Submit report' : 'Continue'),
+                      ),
                     ),
                   ],
                 ),
@@ -334,12 +429,26 @@ class _Report extends State<Report> {
                                   ],
                                 ),
                                 const SizedBox(height: 12),
-                                field(
-                                  'Location or landmark',
-                                  (v) => update({'location_desc': v}),
-                                  initial: draft['location_desc'],
-                                  limit: 255,
+                                KeyedSubtree(
+                                  key: ValueKey(('address', addressField)),
+                                  child: field(
+                                    'Location or landmark',
+                                    (v) => update({'location_desc': v}),
+                                    initial: draft['location_desc'],
+                                    limit: 255,
+                                  ),
                                 ),
+                                TextButton.icon(
+                                  onPressed: locating ? null : () => locate(),
+                                  icon: const Icon(Icons.my_location),
+                                  label: Text(
+                                    locating
+                                        ? 'Finding location…'
+                                        : 'Use my location',
+                                  ),
+                                ),
+                                if (locationHint != null)
+                                  Text(locationHint!, style: secondary),
                                 SwitchListTile(
                                   contentPadding: EdgeInsets.zero,
                                   title: const Text('Add a map pin'),
@@ -351,6 +460,7 @@ class _Report extends State<Report> {
                                 ),
                                 if (draft['lat'] != null)
                                   ApproximateLocationMap(
+                                    key: ValueKey(('map', mapPosition)),
                                     latitude: draft['lat'],
                                     longitude: draft['lng'],
                                     isInteractive: true,
@@ -560,9 +670,12 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
   @override
   Widget build(BuildContext context) {
     final done = ticket != null;
+    final queued = ticket?['id'] == 0;
     final failed = failure != null;
     final waiting = progress == 1;
-    final title = done
+    final title = queued
+        ? 'Report saved offline'
+        : done
         ? 'Report submitted'
         : failed
         ? 'Submission not confirmed'
@@ -594,19 +707,21 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
                       : done
                       ? const Color(0xffdcfce7)
                       : tint,
-                  child: Icon(
-                    failed
-                        ? Icons.cloud_off_outlined
-                        : done
-                        ? Icons.check_rounded
-                        : Icons.cloud_upload_outlined,
-                    size: 34,
-                    color: failed
-                        ? danger
-                        : done
-                        ? const Color(0xff166534)
-                        : blue,
-                  ),
+                  child: done && !queued
+                      ? const _CompletionMark()
+                      : Icon(
+                          failed
+                              ? Icons.cloud_off_outlined
+                              : done
+                              ? Icons.cloud_queue_outlined
+                              : Icons.cloud_upload_outlined,
+                          size: 34,
+                          color: failed
+                              ? danger
+                              : done
+                              ? const Color(0xff166534)
+                              : blue,
+                        ),
                 ),
               ),
               const SizedBox(height: 18),
@@ -627,7 +742,13 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
                   style: secondary,
                   textAlign: TextAlign.center,
                 ),
-              ] else if (done) ...[
+              ] else if (queued)
+                const Text(
+                  'It will send automatically once MyHanns is back online.',
+                  style: secondary,
+                  textAlign: TextAlign.center,
+                )
+              else if (done) ...[
                 SelectableText(
                   ticket!['ticket_no'],
                   textAlign: TextAlign.center,
@@ -679,7 +800,7 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: () => Navigator.pop(context, ticket!['id']),
-                    child: const Text('View report'),
+                    child: Text(queued ? 'Go to My reports' : 'View report'),
                   ),
                 ),
               ]

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../api/workspace';
 import { FormDropdown } from '../components/Dropdown';
+import { DismissButton } from '../components/Modal';
 import { createSandboxTicket, sandboxApi } from '../api/mock/mockApi';
 import type { Category, Priority, Zone } from '../models';
 import { toast, withProgress } from '../util';
@@ -33,7 +34,7 @@ function DemoSetup() {
       await withProgress(sandboxApi.listTickets({}));
       await loadResidents();
       setResetting(false);
-      toast('Demo residents, tickets and staff requests restored.');
+      toast('Demo data restored.');
       navigate('/sandbox', { replace: true });
     } catch {
       toast('Could not restore the demo. Check browser storage.', 'err');
@@ -44,19 +45,22 @@ function DemoSetup() {
 
   return <>
     <div className="page-head">
-      <div className="left"><h1>Demo setup</h1><p>Rehearse a complete workflow with local tickets, staff and reports.</p></div>
+      <div className="left"><h1>Demo setup</h1></div>
       <button className="btn btn--ghost" onClick={() => setResetting(true)}><i className="fa-solid fa-rotate-left" /> Reset demo</button>
     </div>
     {resetting && <div className="card" role="alert">
-      <h2>Restore the starting data?</h2>
-      <p>This replaces all sandbox residents, tickets, staff changes, photos and decisions in this browser. Normal records are unaffected.</p>
-      <div className="actions"><button className="btn btn--ghost" onClick={() => setResetting(false)}>Cancel</button>
+      <header className="modal-heading">
+        <h2>Restore the starting data?</h2>
+        <DismissButton label="Close restore confirmation" onClose={() => setResetting(false)} disabled={restoring} />
+      </header>
+      <p>This restores the starting sandbox data for residents, tickets, staff and community content in this browser. Normal records are unaffected.</p>
+      <div className="actions">
         <button className="btn btn--danger" disabled={restoring} aria-busy={restoring} onClick={() => void reset()}>Restore demo data</button></div>
     </div>}
     <div className="scenario-grid">
-      <Link to="/tickets?scope=unassigned"><i className="fa-solid fa-user-plus" /><strong>Assign a ticket</strong>Choose a pending issue, set a deadline and assign a staff member.</Link>
-      <Link to="/requests"><i className="fa-regular fa-clock" /><strong>Review a deadline</strong>Approve the lift repair extension, then check the overdue count.</Link>
-      <Link to="/statistics"><i className="fa-solid fa-chart-line" /><strong>Show the impact</strong>Compare ticket totals, overdue work and resident ratings.</Link>
+      <Link to="/tickets?scope=unassigned"><i className="fa-solid fa-user-plus" aria-hidden="true" /><strong>Assign a ticket</strong></Link>
+      <Link to="/requests"><i className="fa-regular fa-clock" aria-hidden="true" /><strong>Review a request</strong></Link>
+      <Link to="/statistics"><i className="fa-solid fa-chart-line" aria-hidden="true" /><strong>View statistics</strong></Link>
     </div>
     <form className="card demo-form" onSubmit={event => {
       event.preventDefault();
@@ -68,7 +72,6 @@ function DemoSetup() {
       } catch (e) { toast(e instanceof Error ? e.message : 'Could not add report.', 'err'); }
     }}>
       <h2>Simulate a resident report</h2>
-      <p>Use the example or enter your own issue. The report follows the same routing rules as other sandbox tickets.</p>
       <div className="demo-fields">
         <FormDropdown label="Resident" name="resident" key={params.get('resident')} defaultValue={Number(params.get('resident'))}
           options={residents.map(r => ({ value: r.id, label: `${r.name} · ${r.email}` }))} />

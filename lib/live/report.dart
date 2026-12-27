@@ -3,7 +3,7 @@ part of 'resident.dart';
 class Report extends StatefulWidget {
   final ResidentApi api;
   final Data catalogue;
-  final int uid;
+  final String uid;
   final ResidentOfflineStore? offline;
   const Report(this.api, this.catalogue, this.uid, {super.key, this.offline});
   @override
@@ -199,7 +199,7 @@ class _Report extends State<Report> {
       error = '';
     });
     try {
-      final id = await showDialog<int>(
+      final id = await showDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (_) => _SubmissionDialog((progress) async {
@@ -219,7 +219,7 @@ class _Report extends State<Report> {
             final confirmed = result['ticket'] as Data?;
             if (confirmed == null ||
                 confirmed['ticket_no'] == null ||
-                confirmed['id'] is! int) {
+                confirmed['id'] == null) {
               throw ApiFailure('Missing report number. Retry.');
             }
             ticket = confirmed;
@@ -231,7 +231,7 @@ class _Report extends State<Report> {
                 session != widget.api.token)
               rethrow;
             await offline.enqueue(nonce, data, files);
-            ticket = {'id': 0};
+            ticket = {'id': '0'};
           }
           try {
             await vault.delete(key: key);
@@ -670,7 +670,7 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
   @override
   Widget build(BuildContext context) {
     final done = ticket != null;
-    final queued = ticket?['id'] == 0;
+    final queued = ticket?['id']?.toString() == '0';
     final failed = failure != null;
     final waiting = progress == 1;
     final title = queued
@@ -799,7 +799,8 @@ class _SubmissionDialogState extends State<_SubmissionDialog> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: () => Navigator.pop(context, ticket!['id']),
+                    onPressed: () =>
+                        Navigator.pop(context, ticket!['id'].toString()),
                     child: Text(queued ? 'Go to My reports' : 'View report'),
                   ),
                 ),

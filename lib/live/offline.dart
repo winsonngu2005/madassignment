@@ -22,7 +22,7 @@ class QueuedReport {
 
 class ResidentOfflineStore {
   final String scope;
-  ResidentOfflineStore(int userId) : scope = '$origin.$userId';
+  ResidentOfflineStore(Object userId) : scope = '$origin.$userId';
 
   static Future<Database>? _database;
 

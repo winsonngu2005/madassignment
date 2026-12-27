@@ -152,7 +152,7 @@ class ResidentDashboard extends Cubit<ResidentDashboardState> {
             nonce: report.nonce,
             photos: report.photos.map(XFile.new).toList(),
           );
-          if (response['ticket']?['id'] is! int) break;
+          if (response['ticket']?['id'] == null) break;
           await local.remove(report);
           sent = true;
         } on ApiFailure catch (error) {

@@ -10,8 +10,8 @@ import 'api.dart';
 
 class ResidentPush {
   final ResidentApi api;
-  final int userId;
-  final void Function(int?) open;
+  final String userId;
+  final void Function(String?) open;
   final _local = LocalNotificationService.instance;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   FirebaseMessaging? _messaging;
@@ -19,9 +19,9 @@ class ResidentPush {
   bool _permitted = false;
   String? _fid, _registered;
   DateTime? _nextAttempt;
-  int? _lastInboxId;
+  String? _lastInboxId;
   List<Data>? _tickets;
-  (int, DateTime)? _reminder;
+  (String, DateTime)? _reminder;
   bool _reminderChecked = false;
   Future<void> _reminderWork = Future.value();
   String get _fidKey => 'myhanns.push.fid.$origin';
@@ -112,19 +112,17 @@ class ResidentPush {
   }
 
   void updateInbox(List<Data> alerts) {
-    if (_closed || alerts.isEmpty) {
-      _lastInboxId ??= 0;
-      return;
-    }
+    if (_closed || alerts.isEmpty) return;
     final latest = alerts.first;
     final previous = _lastInboxId;
-    final id = latest['id'] as int;
+    final id = latest['id']?.toString() ?? '';
+    if (id.isEmpty) return;
     _lastInboxId = id;
     if (_enabled &&
         _permitted &&
         previous != null &&
-        id > previous &&
-        latest['seen'] == 0) {
+        id != previous &&
+        latest['seen'] != true) {
       unawaited(_local.showInboxUpdate('$userId:${latest['ticket_id'] ?? ''}'));
     }
   }
@@ -140,7 +138,7 @@ class ResidentPush {
           if (_closed) return;
           final tickets = _tickets;
           if (_enabled && (!_permitted || tickets == null)) return;
-          (int, DateTime)? next;
+          (String, DateTime)? next;
           if (_enabled && tickets != null) {
             for (final ticket in tickets) {
               if (ticket['acceptance_status'] != 'awaiting_acceptance')
@@ -152,7 +150,7 @@ class ResidentPush {
               if (time != null &&
                   time.isAfter(DateTime.now()) &&
                   (next == null || time.isBefore(next.$2))) {
-                next = (ticket['id'] as int, time);
+                next = (ticket['id'].toString(), time);
               }
             }
           }
@@ -173,13 +171,14 @@ class ResidentPush {
   void _onLocalTap(String payload) {
     final fields = payload.split(':');
     if (!_closed && fields.length == 2 && fields[0] == '$userId') {
-      open(int.tryParse(fields[1]));
+      open(fields[1].isEmpty ? null : fields[1]);
     }
   }
 
   void _onMessageTap(RemoteMessage message) {
     if (!_closed && message.data['user_id'] == '$userId') {
-      open(int.tryParse(message.data['ticket_id'] as String? ?? ''));
+      final ticketId = message.data['ticket_id'];
+      open(ticketId is String && ticketId.isNotEmpty ? ticketId : null);
     }
   }
 

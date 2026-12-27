@@ -18,55 +18,34 @@ import type {
   StaffPatch,
   User,
 } from '../models';
-import { API_BASE } from './config';
+import { ApiError } from './errors';
 import { clearStoredAuth } from './keys';
+import { supabaseRequest } from './transport';
 
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
+export { ApiError };
 
-function qs(params: Record<string, string | number | undefined | null>): string {
+export function qs(params: Record<string, string | number | undefined | null>): string {
   const pairs = Object.entries(params)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
   return pairs.length ? `?${pairs.join('&')}` : '';
 }
 
-const versions = new Map<number, number>();
 export async function request<T>(
   path: string,
   init: RequestInit = {},
   opts: { skipAuth?: boolean } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    ...(init.headers as Record<string, string> | undefined),
-  };
-  headers['X-MyHanns'] = 'dashboard';
-  const ticketId = Number(path.match(/^\/admin\/tickets\/(\d+)/)?.[1]);
-  if (init.method && !path.includes('/requests/') && versions.has(ticketId)) headers['If-Match'] = String(versions.get(ticketId));
-
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  const body = await res.json().catch(() => null);
-
-  if (res.status === 401 && !opts.skipAuth) {
-    clearStoredAuth();
-    window.location.assign('/login');
-    throw new ApiError('Session expired — please sign in again.', 401);
+  try {
+    const data = await supabaseRequest<T>(path, init);
+    return (data ?? null) as T;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401 && !opts.skipAuth) {
+      clearStoredAuth();
+      if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+    }
+    throw err;
   }
-  if (!res.ok || !body || body.success !== true) {
-    throw new ApiError(body?.message ?? `Request failed (HTTP ${res.status}).`, res.status);
-  }
-  if (body.data?.ticket?.version) versions.set(body.data.ticket.id, body.data.ticket.version);
-  if (init.method && ticketId) window.dispatchEvent(new Event('queuechange'));
-  if (path.startsWith('/admin/tickets?') || path === '/admin/tickets') {
-    for (const row of body.data) versions.set(row.id,row.version);
-  }
-  return (body.data ?? null) as T;
 }
 
 function jsonInit(method: string, payload: unknown): RequestInit {
@@ -92,11 +71,14 @@ export const realApi = {
   dismissCommunityReports: (id: number) =>
     request<void>(`/admin/moderation/${id}/dismiss`, jsonInit('POST', {})),
   listResidents: () => request<Resident[]>('/admin/residents'),
-  saveResident: (id: number | undefined, data: Pick<User,'name'|'phone'|'email'|'archived'> & {password?: string}) =>
-    request<void>(id ? '/admin/residents/'+id : '/admin/residents', jsonInit(id ? 'PATCH' : 'POST', data)),
+  saveResident: (id: number | undefined, data: Pick<User, 'name' | 'phone' | 'email' | 'archived'> & { password?: string }) =>
+    request<void>(id ? '/admin/residents/' + id : '/admin/residents', jsonInit(id ? 'PATCH' : 'POST', data)),
   async login(email: string, password: string, rememberMe: boolean): Promise<LoginResult> {
-    versions.clear();
-    return request<LoginResult>('/admin/login', jsonInit('POST', { email, password, remember_me: rememberMe }), { skipAuth: true });
+    return request<LoginResult>(
+      '/admin/login',
+      jsonInit('POST', { email, password, remember_me: rememberMe }),
+      { skipAuth: true },
+    );
   },
 
   async listStaff(): Promise<User[]> {
@@ -124,7 +106,7 @@ export const realApi = {
   },
 
   async listTickets(filter: TicketFilter): Promise<Ticket[]> {
-    const tickets = await request<Ticket[]>(
+    return request<Ticket[]>(
       `/admin/tickets${qs({
         status: filter.status,
         category_id: filter.category_id,
@@ -135,7 +117,6 @@ export const realApi = {
         search: filter.search,
       })}`,
     );
-    return tickets;
   },
 
   async getTicket(id: number): Promise<TicketBundle> {

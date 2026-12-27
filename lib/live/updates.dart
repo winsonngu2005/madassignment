@@ -11,6 +11,7 @@ mixin LiveUpdates<T extends StatefulWidget> on State<T> {
   late final AppLifecycleListener _lifecycle;
   bool _checking = false;
   String? _revision;
+  ModalRoute<dynamic>? _route;
 
   @override
   void initState() {
@@ -24,10 +25,17 @@ mixin LiveUpdates<T extends StatefulWidget> on State<T> {
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _checkChanges());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
   bool get _visible =>
       mounted &&
+      _route != null &&
+      _route!.isCurrent &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
-      ModalRoute.isCurrentOf(context) == true &&
       !updatesPaused;
 
   Future<void> _checkChanges() async {

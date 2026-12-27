@@ -1,0 +1,62 @@
+name: Deploy web admin to GitHub Pages
+
+# 把 admin 打包成静态站点，推到 GitHub Pages 的项目页地址。
+# 触发方式：手动，或者改到 admin 目录时自动。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'admin/**'
+      - '.github/workflows/pages.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install dependencies
+        working-directory: admin
+        run: npm ci
+
+      - name: Build
+        working-directory: admin
+        env:
+          VITE_BASE: '/madassignment/'
+          VITE_SUPABASE_URL: https://vmufmhxlkzsnlqawizlk.supabase.co
+          VITE_SUPABASE_KEY: sb_publishable_l5Lma8tbeyqWBeWebUBKCw_ohowrH2f
+        run: npm run build
+
+      - name: Fallback for deep links
+        working-directory: admin
+        run: cp dist/index.html dist/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: admin/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

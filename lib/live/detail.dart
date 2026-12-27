@@ -209,7 +209,7 @@ class _ReportTimeline extends StatelessWidget {
 
 class Detail extends StatefulWidget {
   final ResidentApi api;
-  final int id;
+  final String id;
   const Detail(this.api, this.id, {super.key});
   @override
   State<Detail> createState() => _Detail();
@@ -360,7 +360,7 @@ class _Detail extends State<Detail> with LiveUpdates<Detail> {
           ),
         );
   Widget photo(String url, bool thumbnail) => Image.network(
-    '$origin$url',
+    url.startsWith('http') ? url : '$origin$url',
     headers: widget.api.headers,
     width: thumbnail ? 90 : null,
     height: thumbnail ? 90 : null,

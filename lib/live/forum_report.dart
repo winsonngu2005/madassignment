@@ -10,7 +10,7 @@ const _reportCategories = {
 
 class _ForumReportDialog extends StatefulWidget {
   final ResidentApi api;
-  final int postId;
+  final String postId;
 
   const _ForumReportDialog({required this.api, required this.postId});
 

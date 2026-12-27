@@ -149,7 +149,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     }
   }
 
-  Future<void> open(int id) async {
+  Future<void> open(String id) async {
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => Detail(api, id)),
@@ -162,14 +162,14 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       await refresh();
       if (!mounted || catalogue.isEmpty) return;
     }
-    final id = await Navigator.push<int>(
+    final id = await Navigator.push<String>(
       context,
       MaterialPageRoute(
         builder: (_) => Report(api, catalogue, user['id'], offline: offline),
       ),
     );
     if (!mounted || id == null) return;
-    if (id > 0) {
+    if (id.isNotEmpty && id != '0') {
       await open(id);
       return;
     }
@@ -217,7 +217,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
 
   Widget row(Data t) => Card(
     child: InkWell(
-      onTap: () => open(t['id']),
+      onTap: () => open(t['id'].toString()),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -889,7 +889,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         final recency = postedAt(b).compareTo(postedAt(a));
         return recency != 0
             ? recency
-            : (b['id'] as int).compareTo(a['id'] as int);
+            : b['id'].toString().compareTo(a['id'].toString());
       });
     }
     final filtersActive =
@@ -1097,7 +1097,8 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                 final reported = await showDialog<bool>(
                   context: context,
                   barrierDismissible: false,
-                  builder: (_) => _ForumReportDialog(api: api, postId: p['id']),
+                  builder: (_) =>
+                      _ForumReportDialog(api: api, postId: p['id'].toString()),
                 );
                 if (mounted && reported == true)
                   message(context, 'Sent to management');

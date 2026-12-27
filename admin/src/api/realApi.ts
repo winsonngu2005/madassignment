@@ -19,7 +19,7 @@ import type {
   User,
 } from '../models';
 import { API_BASE } from './config';
-import { TOKEN_KEY } from './keys';
+import { clearStoredAuth } from './keys';
 
 export class ApiError extends Error {
   status: number;
@@ -54,7 +54,7 @@ export async function request<T>(
   const body = await res.json().catch(() => null);
 
   if (res.status === 401 && !opts.skipAuth) {
-    localStorage.removeItem(TOKEN_KEY);
+    clearStoredAuth();
     window.location.assign('/login');
     throw new ApiError('Session expired — please sign in again.', 401);
   }
@@ -94,9 +94,9 @@ export const realApi = {
   listResidents: () => request<Resident[]>('/admin/residents'),
   saveResident: (id: number | undefined, data: Pick<User,'name'|'phone'|'email'|'archived'> & {password?: string}) =>
     request<void>(id ? '/admin/residents/'+id : '/admin/residents', jsonInit(id ? 'PATCH' : 'POST', data)),
-  async login(email: string, password: string): Promise<LoginResult> {
+  async login(email: string, password: string, rememberMe: boolean): Promise<LoginResult> {
     versions.clear();
-    return request<LoginResult>('/admin/login', jsonInit('POST', { email, password }), { skipAuth: true });
+    return request<LoginResult>('/admin/login', jsonInit('POST', { email, password, remember_me: rememberMe }), { skipAuth: true });
   },
 
   async listStaff(): Promise<User[]> {

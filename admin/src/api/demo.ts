@@ -11,7 +11,7 @@ import type {
   User,
   WorkTask,
 } from '../models';
-import { USER_KEY } from './keys';
+import { authStorage, USER_KEY } from './keys';
 
 const KEY = 'cst_demo_bundles_v1';
 
@@ -41,7 +41,7 @@ function isoNow(): string {
 
 function currentActor(): string {
   try {
-    const u = JSON.parse(localStorage.getItem(USER_KEY) ?? 'null');
+    const u = JSON.parse(authStorage().getItem(USER_KEY) ?? 'null');
     return u?.name ? `${u.name} (demo)` : 'Administrator (demo)';
   } catch {
     return 'Administrator (demo)';
@@ -160,7 +160,7 @@ export function routeDemoTicket(id: number, offers: number[], publicPool = false
 export async function demoStart(id: number): Promise<TicketBundle> {
   return mutateBundle(id, (b) => {
     if (b.ticket.status !== 'accepted') throw new Error('Accept the demo ticket before starting work.');
-    const actor = (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) ?? 'null'); } catch { return null; } })();
+    const actor = (() => { try { return JSON.parse(authStorage().getItem(USER_KEY) ?? 'null'); } catch { return null; } })();
     if (actor?.role === 'staff' && b.ticket.assignee_id !== actor.id) throw new Error('Only the assigned staff member can start this ticket.');
     const now = isoNow();
     b.ticket.status = 'in_progress';
@@ -230,7 +230,7 @@ export async function demoComplete(id: number, payload: CompletePayload, staff: 
       throw new Error(`Only in-progress tickets can be completed (current: ${b.ticket.status}).`);
     }
     if (!payload.photos.length || payload.photos.length > 3) throw new Error('Add 1 to 3 after-repair photos.');
-    const actor = (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) ?? 'null'); } catch { return null; } })();
+  const actor = (() => { try { return JSON.parse(authStorage().getItem(USER_KEY) ?? 'null'); } catch { return null; } })();
     if (actor?.role === 'staff' && b.ticket.assignee_id !== actor.id) throw new Error('Only the assigned staff member can complete this task.');
     const now = isoNow();
     const photos: string[] = [];
@@ -291,7 +291,7 @@ export function demoCallForSupport(id: number, helper: User, reason: string): Ti
   const store = load();
   const bundle = store.bundles.find((item) => item.ticket.id === id);
   if (!bundle) throw new Error('Demo ticket not found.');
-  const actorId = (() => { try { return Number(JSON.parse(localStorage.getItem(USER_KEY) ?? 'null')?.id); } catch { return 0; } })();
+  const actorId = (() => { try { return Number(JSON.parse(authStorage().getItem(USER_KEY) ?? 'null')?.id); } catch { return 0; } })();
   if (bundle.ticket.status !== 'in_progress' || bundle.ticket.assignee_id !== actorId) throw new Error('Only the assigned demo staff member can request support.');
   if (helper.duty_status !== 'on_duty' || !helper.zones.includes(bundle.ticket.zone)) throw new Error('Selected colleague is Off Duty or does not cover this zone.');
   const active = bundle.ticket.work_tasks?.find((task) => task.task_status === 'in_progress');

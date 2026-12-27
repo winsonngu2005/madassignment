@@ -265,7 +265,6 @@ details[open] summary { margin-bottom:16px; }
 dialog.modal { margin:auto; border:0; color:var(--ink); }
 dialog.modal::backdrop { background:#10193288; }
 .dd-option:focus { background:#e5edff; color:#163bcc; }
-.login-card .login-btn { background:#244ee7; color:white; border-color:#244ee7; }
 
 .work-links { display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap; }
 @media(min-width:951px) {

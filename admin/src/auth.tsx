@@ -4,7 +4,7 @@ import Welcome from './components/Welcome';
 import { withProgress, toast } from './util';
 import { request } from './api/realApi';
 import { api, USE_MOCK } from './api';
-import { TOKEN_KEY, USER_KEY } from './api/keys';
+import { authStorage, clearStoredAuth, TOKEN_KEY, USER_KEY } from './api/keys';
 import type { LoginResult } from './models';
 
 type ProfileUpdate = Pick<LoginResult, 'name' | 'phone'> & { current?: string; password?: string };
@@ -13,7 +13,7 @@ interface AuthState {
   user: LoginResult | null;
   busy: boolean;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   logout: () => void;
   refreshProfile: (signal: AbortSignal) => Promise<void>;
   updateProfile: (changes: ProfileUpdate) => Promise<void>;
@@ -23,11 +23,12 @@ const AuthContext = createContext<AuthState | null>(null);
 
 function loadStored(): LoginResult | null {
   try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const user = JSON.parse(localStorage.getItem(USER_KEY) ?? 'null');
+    const storage = authStorage();
+    const token = storage.getItem(TOKEN_KEY);
+    const user = JSON.parse(storage.getItem(USER_KEY) ?? 'null');
     if (USE_MOCK && token && user?.role === 'admin' && user.name === 'Admin Alice') {
       user.name = 'Jia Ying';
-      localStorage.setItem(USER_KEY, JSON.stringify(user));
+      storage.setItem(USER_KEY, JSON.stringify(user));
     }
     return token && user && (USE_MOCK ? token !== 'cookie' : token === 'cookie') ? user : null;
   } catch {
@@ -45,7 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const profile = await request<Omit<LoginResult, 'token'>>('/me', { signal });
     if (signal.aborted) return;
     const updated = { ...profile, token: 'cookie' };
-    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+    authStorage().setItem(USER_KEY, JSON.stringify(updated));
     setUser(updated);
   }, []);
 
@@ -56,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(changes),
     });
     const updated = { ...profile, token: 'cookie' };
-    localStorage.setItem(USER_KEY, JSON.stringify(updated));
+    authStorage().setItem(USER_KEY, JSON.stringify(updated));
     setUser(updated);
   }, []);
 
@@ -69,15 +70,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, rememberMe: boolean) => {
     setBusy(true);
     try {
-      const result = await withProgress(api.login(email, password));
+      const result = await withProgress(api.login(email, password, rememberMe));
       if (result.role !== 'admin' && result.role !== 'staff') {
         throw new Error('Residents sign in from the mobile app.');
       }
-      localStorage.setItem(TOKEN_KEY, result.token);
-      localStorage.setItem(USER_KEY, JSON.stringify(result));
+      clearStoredAuth();
+      const storage = rememberMe ? localStorage : sessionStorage;
+      storage.setItem(USER_KEY, JSON.stringify(result));
+      storage.setItem(TOKEN_KEY, result.token);
       setUser(result);
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) toast('Signed in successfully.');
       else setWelcoming(true);
@@ -88,8 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     if (!USE_MOCK) void request('/auth/logout', {method:'POST'}).catch(() => toast('Could not revoke session. Close this browser.', 'err'));
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    clearStoredAuth();
     setWelcoming(false);
     setUser(null);
   }, []);

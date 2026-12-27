@@ -25,6 +25,7 @@ import type {
   TicketRequest,
 } from '../models';
 import { USE_MOCK } from './config';
+import { authStorage, USER_KEY } from './keys';
 import { CATEGORY_PROFESSIONS } from './professions';
 import {
   deleteDemoTicket,
@@ -61,7 +62,7 @@ function scopeForStaff(list: Ticket[], staffId: number): Ticket[] {
 
 function actorFromStorage(): { role: string; id: number } | null {
   try {
-    const u = JSON.parse(localStorage.getItem('cst_admin_user') ?? 'null');
+    const u = JSON.parse(authStorage().getItem(USER_KEY) ?? 'null');
     return u ? { role: u.role, id: u.id } : null;
   } catch {
     return null;
@@ -136,8 +137,8 @@ const demoApi = {
   hideCommunityPost: base.hideCommunityPost,
   dismissCommunityReports: base.dismissCommunityReports,
 
-  async login(email: string, password: string): Promise<LoginResult> {
-    return base.login(email, password);
+  async login(email: string, password: string, rememberMe: boolean): Promise<LoginResult> {
+    return base.login(email, password, rememberMe);
   },
 
   async listStaff(): Promise<UserLike[]> {

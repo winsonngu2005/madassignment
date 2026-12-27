@@ -8,27 +8,29 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [showPw, setShowPw] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [typedTitle, setTypedTitle] = useState('');
-  const [formHovered, setFormHovered] = useState(false);
   const overlayRef = useRef<HTMLCanvasElement>(null);
-  const heroRef = useRef<HTMLDivElement>(null);
+  const photoRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
-  const leaveTimerRef = useRef<number | null>(null);
 
   const paintOverlay = useCallback(() => {
-    const hero = heroRef.current;
+    const photo = photoRef.current;
     const canvas = overlayRef.current;
-    if (!hero || !canvas) return;
-    const bounds = hero.getBoundingClientRect();
+    if (!photo || !canvas) return;
+    const { width, height } = photo.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(bounds.width * dpr);
-    canvas.height = Math.round(bounds.height * dpr);
+    const pixelWidth = Math.round(width * dpr);
+    const pixelHeight = Math.round(height * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = 'rgba(10, 14, 26, 0.55)';
-    ctx.fillRect(0, 0, bounds.width, bounds.height);
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(10, 14, 26, 0.3)';
+    ctx.fillRect(0, 0, width, height);
     if (pointerRef.current) {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.beginPath();
@@ -53,31 +55,25 @@ export default function LoginPage() {
   }, []);
 
   useEffect(() => {
-    const hero = heroRef.current;
-    const canvas = overlayRef.current;
-    if (!hero || !canvas) return;
+    const photo = photoRef.current;
+    if (!photo) return;
     paintOverlay();
     const observer = new ResizeObserver(paintOverlay);
-    observer.observe(hero);
+    observer.observe(photo);
     return () => observer.disconnect();
   }, [paintOverlay]);
 
   const eraseOverlay = (event: PointerEvent<HTMLDivElement>) => {
-    const hero = heroRef.current;
-    if (!hero || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const bounds = hero.getBoundingClientRect();
-    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+    const photo = photoRef.current;
+    if (!photo || event.pointerType !== 'mouse' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const bounds = photo.getBoundingClientRect();
     pointerRef.current = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     paintOverlay();
   };
 
   const pointerLeave = () => {
-    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-    leaveTimerRef.current = window.setTimeout(() => {
-      pointerRef.current = null;
-      paintOverlay();
-      leaveTimerRef.current = null;
-    }, 1000);
+    pointerRef.current = null;
+    paintOverlay();
   };
 
   if (user) return <Navigate to="/statistics" replace />;
@@ -86,63 +82,84 @@ export default function LoginPage() {
     e.preventDefault();
     setError('');
     try {
-      await login(email.trim(), password);
+      await login(email.trim(), password, rememberMe);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
     }
   };
 
   return (
-    <div className="login-wrap">
-      <div className={`login-split${formHovered ? ' is-form-hovered' : ''}`}>
-        {/* 70%: community photo with a translucent dark overlay */}
-        <div className="login-hero" ref={heroRef} onPointerEnter={eraseOverlay} onPointerMove={eraseOverlay} onPointerLeave={pointerLeave}>
-          <img src="images/hanns.jpg" alt="MyHanns community" aria-hidden="true" />
-          <canvas ref={overlayRef} className="login-hero__overlay" aria-hidden="true" />
-        </div>
+    <main className="login-wrap">
+      <div className="login-brand">
+        <img src="/images/myhanns-heart.png" alt="MyHanns" />
+        <span aria-hidden="true">{typedTitle}<i className="type-caret" /></span>
+      </div>
 
-        {/* 30%: the sign-in form */}
-        <form className="login-card" onSubmit={onSubmit} onPointerEnter={() => setFormHovered(true)} onPointerLeave={() => setFormHovered(false)}>
-          <div className="login-brand-block"><div className="login-brand"><img src="/images/myhanns-heart.png" alt="" /><span>{typedTitle}<i className="type-caret" /></span></div></div>
-
+      <section className="login-panel" aria-labelledby="login-heading">
+        <form className="login-form" onSubmit={onSubmit}>
+          <h1 id="login-heading">Welcome back</h1>
+          <p className="login-description">Admin Control Panel</p>
           {error && <div className="err-box" role="alert">{error}</div>}
 
-          <label className="login-field"><i className="fa-regular fa-envelope" aria-hidden="true" /><span className="field icon-field">
+          <div className="login-field">
             <input
+              id="login-email"
+              name="email"
               type="email"
+              placeholder=" "
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              aria-label="Email" placeholder="Email"
+              autoComplete="username"
               required
-              autoFocus
             />
-          </span></label>
+            <label htmlFor="login-email">Email</label>
+          </div>
 
-          <label className="login-field"><i className="fa-solid fa-lock" aria-hidden="true" /><span className="field icon-field pw-wrap">
+          <div className="login-field pw-wrap">
             <input
+              id="login-password"
+              name="password"
               type={showPw ? 'text' : 'password'}
+              placeholder=" "
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              aria-label="Password" placeholder="Password"
+              autoComplete="current-password"
               required
             />
+            <label htmlFor="login-password">Password</label>
             <button
               type="button"
               className="pw-toggle"
+              onPointerDown={(event) => event.preventDefault()}
               onClick={() => setShowPw((s) => !s)}
               aria-label={showPw ? 'Hide password' : 'Show password'}
               title={showPw ? 'Hide password' : 'Show password'}
             >
-              {/* closed eye by default; the open eye appears only when showing */}
               <i className={`fa-solid ${showPw ? 'fa-eye' : 'fa-eye-slash'}`} aria-hidden="true" />
             </button>
-          </span></label>
+          </div>
+
+          <label className="login-remember">
+            <span className="login-remember__box">
+              <input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} />
+              <svg aria-hidden="true" viewBox="0 0 17 17">
+                <path d="M4 8.8 L7 11.5 L13 5.5" pathLength="1" />
+              </svg>
+            </span>
+            Remember me
+          </label>
 
           <button className="btn login-btn" type="submit" disabled={busy} aria-busy={busy}>
             {busy ? 'Signing in…' : 'Sign In'}
           </button>
         </form>
+      </section>
+
+      <div className="login-photo" ref={photoRef} aria-hidden="true"
+        onPointerEnter={eraseOverlay} onPointerMove={eraseOverlay} onPointerLeave={pointerLeave}>
+        <img src="/images/hanns.jpg" alt="" />
+        <canvas ref={overlayRef} className="login-photo__overlay" />
       </div>
-    </div>
+    </main>
   );
 }

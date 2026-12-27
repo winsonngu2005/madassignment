@@ -26,7 +26,7 @@ import type {
   User,
 } from '../../models';
 import { CATEGORY_PROFESSIONS } from '../professions';
-import { USER_KEY } from '../keys';
+import { authStorage, USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
 import { needsAssignment } from '../../queue';
 import { Db, buildSeed, iso, seedCommunityPosts, seedSandboxHistory, seedSandboxRequests, seedSandboxResidents, updateSampleResidentEmails } from './db';
@@ -116,7 +116,7 @@ interface Actor {
 
 function currentActor(): Actor | null {
   try {
-    const u = JSON.parse(localStorage.getItem(USER_KEY) ?? 'null') as User | null;
+    const u = JSON.parse(authStorage().getItem(USER_KEY) ?? 'null') as User | null;
     if (!u) return null;
     return { id: u.id, name: u.name, role: u.role };
   } catch {

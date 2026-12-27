@@ -38,7 +38,7 @@ function signIn($path){
     $token=bin2hex(random_bytes(32));
     query('INSERT INTO sessions VALUES(?,?,NOW()+INTERVAL 1 DAY)',hash('sha256',$token),$u['id']);
     if($path==='/auth/register') signalChange();
-    if($web) cookieSession($token,time()+86400);
+    if($web) cookieSession($token,($input['remember_me']??true)===true?time()+86400:0);
     return profile($u)+['token'=>$web?'cookie':$token];
 }
 function directoryRoute($m,$digest){

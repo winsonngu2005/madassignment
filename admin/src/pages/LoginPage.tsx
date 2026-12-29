@@ -106,7 +106,7 @@ export default function LoginPage() {
               id="login-email"
               name="email"
               type="email"
-              placeholder=" "
+              placeholder="Email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="username"
@@ -120,7 +120,7 @@ export default function LoginPage() {
               id="login-password"
               name="password"
               type={showPw ? 'text' : 'password'}
-              placeholder=" "
+              placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"

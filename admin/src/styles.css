@@ -232,7 +232,7 @@ h2 { font-size: 16px; }
   src: url("/fonts/jost-latin.woff2") format("woff2");
   font-style: normal;
   font-weight: 400 700;
-  font-display: swap;
+  font-display: block;
 }
 
 .login-wrap {
@@ -252,7 +252,7 @@ h2 { font-size: 16px; }
   padding-inline: clamp(16px, 2.4vw, 32px);
   background: var(--login-surface);
   color: #14213c;
-  font-family: Futura, "Futura PT", Jost, system-ui, sans-serif;
+  font-family: "Jost", system-ui, sans-serif;
 }
 
 .login-photo img, .login-photo__overlay {
@@ -335,6 +335,7 @@ h2 { font-size: 16px; }
 
 .login-field { position: relative; margin-bottom: 22px; }
 
+/* Let the browser render the prompt when it previews saved credentials. */
 .login-field label {
   position: absolute;
   top: 50%;
@@ -342,17 +343,21 @@ h2 { font-size: 16px; }
   padding-inline: 4px;
   transform: translateY(-50%);
   transform-origin: left center;
+  background: var(--login-surface);
   color: #52617a;
   font-size: 16px;
   font-weight: 500;
   line-height: 1.2;
+  opacity: 0;
+  pointer-events: none;
   cursor: text;
 }
 
-.login-field input:is(:focus, :not(:placeholder-shown)) + label {
+.login-field input:is(:focus, :not(:placeholder-shown), :autofill, :-webkit-autofill) + label {
   top: 0;
   transform: translateY(-50%) scale(.8125);
-  background: var(--login-surface);
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .login-field input:focus + label { color: #3157ce; }
@@ -369,6 +374,14 @@ h2 { font-size: 16px; }
   font: inherit;
   font-size: 16px;
 }
+
+.login-form .login-field input::placeholder {
+  color: #52617a;
+  font-weight: 500;
+  opacity: 1;
+}
+
+.login-form .login-field input:is(:focus, :autofill, :-webkit-autofill)::placeholder { color: transparent; }
 
 .login-form .login-field input:focus {
   border-color: #3157ce;
@@ -485,7 +498,10 @@ h2 { font-size: 16px; }
 @media (prefers-reduced-motion: no-preference) {
   .login-remember__box input:checked + svg path { transition: stroke-dashoffset .25s ease-out; }
   .login-wrap { transition: grid-template-columns var(--login-resize-timing); }
-  .login-field label { transition: top .18s ease-out, transform .18s ease-out, color .18s ease-out; }
+  .login-field label { transition: color .18s ease-out; }
+  .login-field input:focus:not(:autofill, :-webkit-autofill) + label {
+    transition: top .18s ease-out, transform .18s ease-out, color .18s ease-out;
+  }
   .login-form {
     transition: max-width var(--login-resize-timing);
     animation: login-form-enter .52s cubic-bezier(.22, .75, .25, 1) both;

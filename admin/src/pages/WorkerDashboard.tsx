@@ -8,6 +8,7 @@ import PriorityTag from '../components/PriorityTag';
 import StatusBadge from '../components/StatusBadge';
 import type { Ticket } from '../models';
 import { groupOf } from '../queue';
+import { displayTime } from '../util';
 
 const groups = {
   active: ['My open tickets', 'clipboard-list', 'You have no open assignments.'],
@@ -80,7 +81,7 @@ export default function WorkerDashboard() {
               <span>{t.location_desc}</span>
             </div>
             {selected === 'available' ? <b>{t.offered_staff_ids?.includes(user.id) ? 'Offered to you' : 'Public pool'}</b>
-              : selected !== 'completed' && <span className={deadline(t) < Date.now() ? 'due-overdue' : ''}>{t.due_at ? 'Due ' + new Date(t.due_at.replace(' ', 'T')).toLocaleString('en-MY', {dateStyle:'short', timeStyle:'short'}) : 'No due date'}</span>}
+              : selected !== 'completed' && <span className={deadline(t) < Date.now() ? 'due-overdue' : ''}>{t.due_at ? 'Due ' + displayTime(t.due_at) : 'No due date'}</span>}
             <PriorityTag priority={t.priority} />
             <StatusBadge status={t.status} />
             <i className="fa-solid fa-chevron-right" aria-hidden="true" />

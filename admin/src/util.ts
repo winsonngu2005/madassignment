@@ -58,8 +58,9 @@ export function mapLink(lat?: number | null, lng?: number | null): string {
   return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`;
 }
 
-export function displayTime(value?: string|null) {
+export function displayTime(value?: string | null) {
   if (!value) return '—';
-  if (!value.endsWith('Z')) return value;
-  return new Date(value).toLocaleString('en-GB',{dateStyle:'short',timeStyle:'short'});
+  const date = new Date(value.replace(' ', 'T'));
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'medium' });
 }

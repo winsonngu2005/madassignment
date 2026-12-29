@@ -723,7 +723,10 @@ table.tbl th {
 table.tbl td { padding: 11px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.tbl tbody tr { cursor: pointer; transition: background-color 0.12s ease; }
 table.tbl tbody tr:hover { background: #f0f5ff; }
-table.tbl td.mono { font-family: Consolas, 'Courier New', monospace; font-size: 13px; white-space: nowrap; }
+table.tbl td.mono,
+table.tbl td.ticket-time,
+table.tbl td.request-time { font-size: 13px; white-space: nowrap; }
+table.tbl td.mono { font-family: Consolas, 'Courier New', monospace; }
 table.tbl td.strong { font-weight: 600; }
 
 .empty { text-align: center; color: var(--ink-faint); padding: 42px 0; }
@@ -750,6 +753,7 @@ table.tbl td.strong { font-weight: 600; }
 .tag--urgent { background: var(--danger-soft); color: var(--danger); }
 .tag--normal { background: var(--brand-soft); color: #1d4ed8; }
 .tag--low { background: #f3f4f6; color: #6b7280; }
+.tag--auto-assignment { margin-left: 8px; background: #e0e7ff; color: #4338ca; white-space: nowrap; }
 
 .zone-tag {
   display: inline-block;
@@ -835,7 +839,6 @@ table.tbl td.strong { font-weight: 600; }
 .step__when {
   font-size: 10.5px;
   color: var(--ink-faint);
-  font-family: Consolas, monospace;
   margin-top: 2px;
   min-height: 13px;
   white-space: nowrap;
@@ -872,7 +875,7 @@ table.tbl td.strong { font-weight: 600; }
 .timeline .t-event i { flex: none; color: var(--brand-2); font-size: 12px; }
 .timeline .t-meta { color: var(--ink-soft); font-size: 12.5px; margin-top: 4px; }
 .timeline .t-arrow { color: var(--ink-faint); }
-.timeline .t-when { color: var(--ink-faint); font-size: 12px; font-family: Consolas, monospace; }
+.timeline .t-when { color: var(--ink-faint); font-size: 12px; }
 .timeline .t-note { color: var(--ink-soft); margin-top: 3px; font-size: 13px; }
 .timeline .t-photos { display: flex; gap: 8px; margin-top: 6px; }
 .timeline .t-photos img { width: 86px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
@@ -1038,7 +1041,7 @@ table.ticket-pool--completed td.ticket-time { white-space: normal; min-width: 84
   flex-wrap: wrap;
 }
 .req-text { font-size: 13.5px; }
-.req-when { color: var(--ink-faint); font-size: 11.5px; font-family: Consolas, monospace; margin-top: 3px; }
+.req-when { color: var(--ink-faint); font-size: 11.5px; margin-top: 3px; }
 .req-actions { display: flex; gap: 8px; }
 
 .linklike {

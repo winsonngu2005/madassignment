@@ -14,7 +14,7 @@ import { DismissButton } from '../components/Modal';
 import { useAuth } from '../auth';
 import type { Category, Priority, Ticket, TicketStatus, User, Zone } from '../models';
 import { compareTicketPriority, groupOf, needsAssignment } from '../queue';
-import { toast, withProgress } from '../util';
+import { displayTime, toast, withProgress } from '../util';
 
 type StatusFilter = Exclude<TicketStatus, 'completed'> | '';
 type RatingFilter = '' | 'unrated' | 1 | 2 | 3 | 4 | 5;
@@ -278,9 +278,9 @@ export default function TicketsPage() {
             ariaLabel="Filter by priority"
             options={[
               { value: '' as const, label: 'All priorities' },
-              { value: 'urgent', label: 'urgent' },
-              { value: 'normal', label: 'normal' },
-              { value: 'low', label: 'low' },
+              { value: 'urgent', label: 'Urgent' },
+              { value: 'normal', label: 'Normal' },
+              { value: 'low', label: 'Low' },
             ]}
           />
           <Dropdown value={dueBucket} onChange={(value) => update({due: value})} ariaLabel="Filter by due date" options={[{ value: '', label: 'All due dates' }, { value: 'none', label: 'No due' }, { value: 'almost', label: 'Almost due' }, { value: 'overdue', label: 'Overdue' }]} />
@@ -354,7 +354,7 @@ export default function TicketsPage() {
                       <button className="issue-link" title={t.location_desc}>
                         {t.admin_attention && <i className="fa-solid fa-triangle-exclamation" aria-label="Admin attention required" />} {t.title}
                       </button>
-                      <small title={`Reported ${t.created_at}`}>{t.ticket_no} · {t.category_name}</small>
+                      <small title={`Reported ${displayTime(t.created_at)}`}>{t.ticket_no} · {t.category_name}</small>
                     </td>
                     <td className="ticket-zone">Zone {t.zone}<small className="place" title={t.location_desc}>{t.location_desc}</small></td>
                     <td className="ticket-status">
@@ -384,10 +384,10 @@ export default function TicketsPage() {
                         t.assignee_name ? <span className="person"><b>{t.assignee_name.split(' ').map(n => n[0]).join('').slice(0,2)}</b>{t.assignee_name}</span> : <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
                       )}
                     </td>
-                    <td className={`mono ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>
+                    <td className={`ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>
                       <span className="ticket-field-label">Due</span>
-                      {scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? t.due_at : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : t.due_at ? (
-                        <span className="ticket-due-value" title={t.due_at}>{new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'})}</span>
+                      {scope === 'unassigned' && isAdmin ? <Dropdown value={rowEdits[t.id]?.dueChoice ?? (t.due_at ? 'existing' : 'none')} onChange={(dueChoice) => setRowEdits((all) => ({ ...all, [t.id]: { ...all[t.id], dueChoice } }))} ariaLabel={`Due date for ${t.ticket_no}`} options={[{ value: 'existing', label: t.due_at ? displayTime(t.due_at) : 'Existing due date' }, { value: 'none', label: 'No due' }, { value: '1', label: 'Due in 1 day' }, { value: '2', label: 'Due in 2 days' }, { value: '7', label: 'Due in 7 days' }]} /> : t.due_at ? (
+                        <span className="ticket-due-value" title={displayTime(t.due_at)}>{new Date(t.due_at.replace(' ', 'T')).toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'})}</span>
                       ) : <span className="ticket-no-due">—</span>}
                     </td>
                     {showCompleted && (

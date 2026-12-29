@@ -133,12 +133,12 @@ export default function RequestsPage() {
                     <td>{request.from_staff_name}</td>
                     <td style={{ maxWidth: 340 }}>
                       {request.type === 'co_worker' && <>Pull in <b>{request.to_staff_name}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
-                      {request.type === 'more_time' && <>New target: <b className="mono">{displayTime(request.new_due_at)}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
+                      {request.type === 'more_time' && <>New target: <b>{displayTime(request.new_due_at)}</b>{request.reason ? ` — ${request.reason}` : ''}</>}
                       {request.type === 'reject_review' && <>{request.reason}</>}
                       {request.type === 'reassign' && <>{request.reason}</>}
                       {request.type === 'cancel' && <>{request.reason}</>}
                     </td>
-                    <td className="mono">{displayTime(request.created_at)}</td>
+                    <td className="request-time">{displayTime(request.created_at)}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <button
                         className="btn btn--sm btn--ok"

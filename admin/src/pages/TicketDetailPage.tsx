@@ -16,7 +16,7 @@ import StatusStepper from '../components/StatusStepper';
 import TicketMap from '../components/TicketMap';
 import Dropdown from '../components/Dropdown';
 import { useAuth } from '../auth';
-import type { AssignPayload, Category, Priority, TicketBundle, TicketRequest, User } from '../models';
+import type { AssignPayload, Category, Priority, TicketBundle, TicketRequest, User, WorkTask } from '../models';
 import { toast, withProgress } from '../util';
 
 function pad(n: number) {
@@ -44,6 +44,15 @@ const REQ_LABEL: Record<string, string> = {
   more_time: 'extension',
   reassign: 'reassignment',
   cancel: 'cancellation',
+};
+
+const TASK_STATUS_LABEL: Record<WorkTask['task_status'], string> = {
+  queued: 'Queued',
+  ready: 'Ready',
+  in_progress: 'In Progress',
+  blocked: 'Blocked',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
 };
 
 const HISTORY_EVENT_ICONS: Record<string, string> = {
@@ -197,9 +206,9 @@ export default function TicketDetailPage() {
 
   const staffOptions = staff.filter((s) => s.duty_status === 'on_duty').map((s) => ({ value: s.id, label: s.name }));
   const priorityOptions = [
-    { value: 'urgent' as const, label: 'urgent' },
-    { value: 'normal' as const, label: 'normal' },
-    { value: 'low' as const, label: 'low' },
+    { value: 'urgent' as const, label: 'Urgent' },
+    { value: 'normal' as const, label: 'Normal' },
+    { value: 'low' as const, label: 'Low' },
   ];
 
   const assistanceButton = (
@@ -231,8 +240,8 @@ export default function TicketDetailPage() {
           {ticket.acceptance_status === 'awaiting_acceptance' ? <span className="badge badge--completed">Awaiting Acceptance</span> : <StatusBadge status={ticket.status} />} <PriorityTag priority={ticket.priority} />
           {ticket.is_demo && <span className="badge badge--demo">DEMO</span>}
           {ticket.auto_assigned && (
-            <span className="zone-tag" title="Auto-matched from zone + category">
-              {ticket.assignee_id ? 'Auto-assigned' : 'Offered to staff'}
+            <span className="tag tag--auto-assignment" title="Auto-matched from zone + category">
+              {ticket.assignee_id ? 'Auto Assigned' : 'Offered to staff'}
             </span>
           )}
           {ticket.is_public && !ticket.assignee_id && <span className="badge badge--demo">public pool</span>}
@@ -379,7 +388,27 @@ export default function TicketDetailPage() {
       </div>
 
       )}
-      {ticket.work_tasks && ticket.work_tasks.length > 0 && <div className="card" style={{ marginTop: 16 }}><h2>Work plan</h2><div className="work-task-list">{ticket.work_tasks.map((task) => <div key={task.id} className={`work-task${task.task_status === 'blocked' ? ' is-blocked' : ''}`}><span><b>{task.sequence_no}. {task.task_label}</b><small style={{ display: 'block', color: 'var(--ink-soft)' }}>{task.assignee_name || 'Awaiting assignment'}{task.blocked_by_task_id ? ' · waiting for prerequisite' : ''}</small></span><span className={`badge badge--${task.task_status === 'completed' ? 'completed' : task.task_status === 'blocked' ? 'rejected' : task.task_status === 'in_progress' ? 'in_progress' : 'pending'}`}>{task.task_status.replace('_', ' ')}</span></div>)}</div></div>}
+      {ticket.work_tasks && ticket.work_tasks.length > 0 && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <h2>Work plan</h2>
+          <div className="work-task-list">
+            {ticket.work_tasks.map((task) => (
+              <div key={task.id} className={`work-task${task.task_status === 'blocked' ? ' is-blocked' : ''}`}>
+                <span>
+                  <b>{task.sequence_no}. {task.task_label}</b>
+                  <small style={{ display: 'block', color: 'var(--ink-soft)' }}>
+                    {task.assignee_name || 'Awaiting assignment'}
+                    {task.blocked_by_task_id ? ' · waiting for prerequisite' : ''}
+                  </small>
+                </span>
+                <span className={`badge badge--${task.task_status === 'completed' ? 'completed' : task.task_status === 'blocked' ? 'rejected' : task.task_status === 'in_progress' ? 'in_progress' : 'pending'}`}>
+                  {TASK_STATUS_LABEL[task.task_status]}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid-2 ticket-detail-columns" style={{ marginTop: 16 }}>
         <div>
@@ -414,8 +443,8 @@ export default function TicketDetailPage() {
               <dd>
                 {ticket.assignee_name ?? '—'}
                 {ticket.auto_assigned && (
-                  <span className="zone-tag" title="Auto-matched from zone + category">
-                    auto: {ticket.zone}
+                  <span className="tag tag--auto-assignment" title="Auto-matched from zone + category">
+                    Auto Assigned
                   </span>
                 )}
               </dd>
@@ -503,7 +532,7 @@ export default function TicketDetailPage() {
                       ) : (
                         <>
                           {log.from_status ? <StatusBadge status={log.from_status} /> :
-                            <span className="badge badge--cancelled">new</span>}
+                            <span className="badge badge--cancelled">New</span>}
                           <span className="t-arrow" aria-hidden="true">→</span>
                           <StatusBadge status={log.to_status} />
                         </>
@@ -573,7 +602,7 @@ export default function TicketDetailPage() {
               <li key={r.id}>
                 <div className="t-head">
                   <span className={`badge badge--${r.status === 'approved' ? 'completed' : 'rejected'}`}>
-                    {r.status}
+                    {r.status === 'approved' ? 'Approved' : 'Rejected'}
                   </span>
                   <span>{REQ_LABEL[r.type] ?? r.type} — {r.from_staff_name}</span>
                   <span className="t-when">{displayTime(r.created_at)}</span>
@@ -601,7 +630,7 @@ export default function TicketDetailPage() {
             <Dropdown value={assignPriority} onChange={setAssignPriority} ariaLabel="Priority" options={priorityOptions} />
           </div>
           <label className="field">
-            <span className="lbl">Target completion (default SLA: {slaHours} h)</span>
+            <span className="lbl">Target completion</span>
             <input type="datetime-local" value={assignDue} onChange={event => setAssignDue(event.target.value)} />
           </label>
           <label className="field">

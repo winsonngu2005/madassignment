@@ -123,7 +123,12 @@ class ResidentPush {
         previous != null &&
         id != previous &&
         latest['seen'] != true) {
-      unawaited(_local.showInboxUpdate('$userId:${latest['ticket_id'] ?? ''}'));
+      unawaited(
+        _local.showInboxUpdate(
+          '$userId:${latest['ticket_id'] ?? ''}',
+          detail: latest['message']?.toString(),
+        ),
+      );
     }
   }
 

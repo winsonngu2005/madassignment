@@ -220,11 +220,14 @@ class LocalNotificationService {
         ?.payload;
   }
 
-  Future<void> showInboxUpdate(String payload) => _show(
-    title: 'MyHanns',
-    body: 'You have a new update. Open MyHanns to view it.',
-    payload: payload,
-  );
+  Future<void> showInboxUpdate(String payload, {String? detail}) {
+    final text = (detail ?? '').trim();
+    return _show(
+      title: 'MyHanns',
+      body: text.isEmpty ? 'You have a new update. Open MyHanns to view it.' : text,
+      payload: payload,
+    );
+  }
 
   Future<void> setReviewReminder({DateTime? time, String? payload}) async {
     await init();

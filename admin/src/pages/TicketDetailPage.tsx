@@ -760,7 +760,9 @@ export default function TicketDetailPage() {
             </div>
           )}
           <div className="field">
-            <span className="lbl">Reason (required, shown to the resident)</span>
+            <span className="lbl">
+              {isAdmin ? 'Reason (required, shown to the resident)' : 'Reason (Sent to the admin for review)'}
+            </span>
             <textarea
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}

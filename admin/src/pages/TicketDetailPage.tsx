@@ -340,7 +340,7 @@ export default function TicketDetailPage() {
                 </button>
                 {isAssigned && <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
                   <i className="fa-solid fa-ban" aria-hidden="true" />
-                  Reject
+                  Ask to Reject
                 </button>}
               </>
             )}
@@ -353,7 +353,7 @@ export default function TicketDetailPage() {
                 {assistanceButton}
                 {isAssigned && <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
                   <i className="fa-solid fa-ban" aria-hidden="true" />
-                  Reject
+                  Ask to Reject
                 </button>}
               </>
             )}
@@ -753,15 +753,10 @@ export default function TicketDetailPage() {
           title={isAdmin ? 'Reject ticket' : 'Request rejection'}
           onClose={() => setDialog(null)}
         >
-          {isAdmin ? (
+          {isAdmin && (
             <div className="info-banner">
               The staff asked to reject this ticket — check the requests panel before rejecting on
               their behalf.
-            </div>
-          ) : (
-            <div className="info-banner">
-              Your rejection goes to the admin first. If they approve, the ticket is rejected; if
-              they decline, it stays with you.
             </div>
           )}
           <div className="field">
@@ -787,7 +782,7 @@ export default function TicketDetailPage() {
               }
             >
               <i className="fa-solid fa-ban" aria-hidden="true" />
-              {isAdmin ? 'Reject ticket' : 'Send request'}
+              {isAdmin ? 'Reject ticket' : 'Ask to Reject'}
             </button>
           </div>
         </Modal>
@@ -865,10 +860,6 @@ export default function TicketDetailPage() {
 
       {dialog === 'cancelReq' && (
         <Modal busy={busy} title="Ask to cancel the ticket" onClose={() => setDialog(null)}>
-          <div className="info-banner">
-            Only the admin can actually cancel; if they approve, the resident sees the ticket as
-            cancelled with your reason.
-          </div>
           <div className="field">
             <span className="lbl">Reason (required)</span>
             <textarea

@@ -109,7 +109,7 @@ table.queue-table tr:last-child td { border-bottom:0; }
 .queue .tag--low::before { color:#19825b; }
 .person { display:flex; align-items:center; gap:7px; }
 .person b { display:grid; place-items:center; flex:none; border-radius:50%; width:28px; height:28px; color:#513590; background:#eee6ff; font-size:11px; }
-tr:nth-child(even) .person b { background:#daefff; color:#1657a7; }
+.person--blue b { background:#daefff; color:#1657a7; }
 table.queue-table td.ticket-time { font:13px 'Segoe UI',sans-serif; white-space:normal; background:none; }
 .queue-table .due-overdue .ticket-due-value::before { content:'Overdue'; display:block; font-weight:600; }
 .ticket-field-label { display:none; }

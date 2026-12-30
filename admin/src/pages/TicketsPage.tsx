@@ -42,6 +42,19 @@ type SortKey = 'priority' | 'newest' | 'due';
 
 const STATUS_LABEL: Record<StatusFilter, string> = { '': 'All statuses', pending: 'Pending', accepted: 'Accepted', in_progress: 'In Progress', rejected: 'Rejected', cancelled: 'Cancelled' };
 
+function AssigneeAvatar({ id, name }: { id: Ticket['assignee_id']; name: string }) {
+  const key = id == null ? name.trim().toLowerCase().replace(/\s+/g, ' ') : String(id);
+  let hash = 0;
+  for (let index = 0; index < key.length; index++) {
+    hash = (Math.imul(hash, 31) + key.charCodeAt(index)) | 0;
+  }
+
+  const initials = name.trim().split(/\s+/, 2).map(word => word[0]).join('');
+  return <span className={(hash & 1) === 0 ? 'person' : 'person person--blue'}>
+    <b aria-hidden="true">{initials}</b>{name}
+  </span>;
+}
+
 export default function TicketsPage() {
   const [ask, confirmation] = useConfirmation();
   const { api, sandbox } = useWorkspace();
@@ -380,8 +393,10 @@ export default function TicketsPage() {
                             <small>Waiting for staff to accept</small>
                           </>
                         )
+                      ) : t.assignee_name ? (
+                        <AssigneeAvatar id={t.assignee_id} name={t.assignee_name} />
                       ) : (
-                        t.assignee_name ? <span className="person"><b>{t.assignee_name.split(' ').map(n => n[0]).join('').slice(0,2)}</b>{t.assignee_name}</span> : <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
+                        <span className="none-value">{groupOf(t) === 'open' ? 'Unassigned' : '—'}</span>
                       )}
                     </td>
                     <td className={`ticket-time${['accepted','in_progress'].includes(t.status) && t.due_at && new Date(t.due_at.replace(' ', 'T')).getTime() < Date.now() ? ' due-overdue' : ''}`} onClick={(event) => event.stopPropagation()}>

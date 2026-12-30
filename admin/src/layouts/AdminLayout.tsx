@@ -10,6 +10,7 @@ import { useAuth } from '../auth';
 import type { DutyStatus } from '../models';
 import { needsAssignment } from '../queue';
 import { toast, withProgress } from '../util';
+import { asset } from '../assets';
 
 const SANDBOX_MODE_KEY = 'myhanns_sandbox_mode';
 
@@ -143,7 +144,7 @@ export default function AdminLayout() {
             aria-controls="workspace-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
             <span className="workspace-bar__menu-icon" aria-hidden="true"><span /></span>
           </button>
-          <img className="workspace-bar__logo" src="/images/myhanns-heart.png" alt="" />
+          <img className="workspace-bar__logo" src={asset('images/myhanns-heart.png')} alt="" />
           <span>MyHanns</span>
         </div>
       </header>

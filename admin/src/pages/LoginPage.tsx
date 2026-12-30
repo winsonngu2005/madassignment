@@ -1,6 +1,7 @@
 import { FormEvent, PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { asset } from '../assets';
 
 export default function LoginPage() {
   const { user, busy, login } = useAuth();
@@ -91,7 +92,7 @@ export default function LoginPage() {
   return (
     <main className="login-wrap">
       <div className="login-brand">
-        <img src="/images/myhanns-heart.png" alt="MyHanns" />
+        <img src={asset('images/myhanns-heart.png')} alt="MyHanns" />
         <span aria-hidden="true">{typedTitle}<i className="type-caret" /></span>
       </div>
 
@@ -157,7 +158,7 @@ export default function LoginPage() {
 
       <div className="login-photo" ref={photoRef} aria-hidden="true"
         onPointerEnter={eraseOverlay} onPointerMove={eraseOverlay} onPointerLeave={pointerLeave}>
-        <img src="/images/hanns.jpg" alt="" />
+        <img src={asset('images/hanns.jpg')} alt="" />
         <canvas ref={overlayRef} className="login-photo__overlay" />
       </div>
     </main>

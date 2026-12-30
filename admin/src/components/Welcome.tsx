@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { asset } from '../assets';
 
 type WelcomeProps = { onDone: () => void } & (
   { mode?: 'login'; name: string } | { mode: 'sandbox' | 'normal'; name?: never }
@@ -24,7 +25,7 @@ export default function Welcome({ mode = 'login', name, onDone }: WelcomeProps) 
         if (event.animationName === 'welcome-reveal') onDone();
       }}>
       {mode === 'login' ? <>
-        <div className="welcome-logo"><img src="/images/myhanns-heart.png" alt="MyHanns" /></div>
+        <div className="welcome-logo"><img src={asset('images/myhanns-heart.png')} alt="MyHanns" /></div>
         <h1 id="welcome-title">Welcome, {name}</h1>
       </> : <>
         <div className="welcome-logo mode-emblem" aria-hidden="true">

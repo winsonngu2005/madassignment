@@ -16,6 +16,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Inject Firebase config
+        env:
+          GSA: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSA" ]; then
+            echo "$GSA" | base64 --decode > android/app/google-services.json
+            echo "google-services.json written from secret"
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set, building without Firebase"
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

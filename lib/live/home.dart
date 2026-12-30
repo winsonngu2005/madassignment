@@ -87,13 +87,36 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   List<Data> get posts => dashboard.state.posts;
   List<Data> get alerts => dashboard.state.alerts;
   Data get catalogue => dashboard.state.catalogue;
+  List<Data> facilities = const [];
+  double? hereLat, hereLng;
+  bool facilitiesBusy = false;
+  bool facilitiesFailed = false;
+  bool facilitiesFromEstate = false;
+
+  static const double estateLat = 2.3150;
+  static const double estateLng = 111.8400;
+
+  double estateDistanceKm(double lat, double lng) {
+    const earth = 6371000.0;
+    final dLat = (lat - estateLat) * math.pi / 180;
+    final dLng = (lng - estateLng) * math.pi / 180;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(estateLat * math.pi / 180) *
+            math.cos(lat * math.pi / 180) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    return 2 * earth * math.asin(math.sqrt(a)) / 1000;
+  }
   @override
   ResidentApi get updatesApi => api;
   @override
   bool get updatesPaused =>
       busy || dashboard.refreshing || dashboard.state.loading;
   @override
-  Future<void> reloadVisibleData() => dashboard.refresh(background: true);
+  Future<void> reloadVisibleData() async {
+    await dashboard.refresh(background: true);
+    unawaited(loadFacilities());
+  }
 
   @override
   Future<bool> onServerReachable() {
@@ -124,6 +147,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       unawaited(service.start(user['alerts'] == true));
     }
     unawaited(dashboard.start());
+    unawaited(loadFacilities());
   }
 
   @override
@@ -372,6 +396,154 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     );
   }
 
+  Future<void> loadFacilities({bool reposition = false}) async {
+    if (!mounted || facilitiesBusy) return;
+    setState(() {
+      facilitiesBusy = true;
+      facilitiesFailed = false;
+    });
+    if (reposition) {
+      hereLat = null;
+      hereLng = null;
+    }
+    try {
+      if (hereLat == null) {
+        final fix = await facilityPosition(askPermission: reposition);
+        if (!mounted) return;
+        hereLat = fix?.latitude;
+        hereLng = fix?.longitude;
+      }
+      final lat = hereLat;
+      final lng = hereLng;
+      final fromEstate =
+          lat == null || lng == null || estateDistanceKm(lat, lng) > 25;
+      final rows = await api.call(
+        '/facilities/nearby',
+        data: {
+          'lat': fromEstate ? null : lat,
+          'lng': fromEstate ? null : lng,
+          'limit': 5,
+        },
+      ) as List;
+      if (!mounted) return;
+      facilities = rows.cast<Data>();
+      facilitiesFromEstate = fromEstate;
+    } on ApiFailure {
+      facilitiesFailed = true;
+    } finally {
+      if (mounted) setState(() => facilitiesBusy = false);
+    }
+  }
+
+  Future<Position?> facilityPosition({required bool askPermission}) async {
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && askPermission && mounted) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return null;
+      }
+      try {
+        return await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 8),
+          ),
+        );
+      } catch (_) {
+        return await Geolocator.getLastKnownPosition();
+      }
+    } catch (_) {
+      // Location is optional; the server can use the community centre.
+      return null;
+    }
+  }
+
+  String get facilityDistanceOrigin =>
+      facilitiesFromEstate ? 'the community centre' : 'your device location';
+
+  String facilityDistance(Data f) {
+    final metres = (f['distance_m'] as num?)?.toDouble();
+    if (metres == null) return '';
+    if (metres < 1000) return '${metres.round()} m away';
+    return '${(metres / 1000).toStringAsFixed(1)} km away';
+  }
+
+  String facilityKind(String? kind) => switch (kind) {
+    'clinic' => 'Clinic',
+    'office' => 'Management office',
+    'hall' => 'Community hall',
+    'waste' => 'Bin centre',
+    'shop' => 'Shop',
+    'recreation' => 'Playground',
+    'transport' => 'Transport',
+    'safety' => 'Safety point',
+    _ => 'Facility',
+  };
+
+  IconData facilityIcon(String? kind) => switch (kind) {
+    'clinic' => Icons.local_hospital_outlined,
+    'office' => Icons.support_agent_outlined,
+    'hall' => Icons.meeting_room_outlined,
+    'waste' => Icons.delete_outline,
+    'shop' => Icons.storefront_outlined,
+    'recreation' => Icons.park_outlined,
+    'transport' => Icons.directions_bus_outlined,
+    'safety' => Icons.health_and_safety_outlined,
+    _ => Icons.place_outlined,
+  };
+
+  Widget facilityRow(Data f) => Card(
+    child: ListTile(
+      leading: symbol(facilityIcon(f['kind']?.toString())),
+      title: Text(f['name'].toString()),
+      subtitle: Text(
+        '${facilityKind(f['kind']?.toString())} · ${facilityDistance(f)}',
+      ),
+      trailing: const Icon(Icons.map_outlined),
+      onTap: () => facilityMap(f),
+    ),
+  );
+
+  Future<void> facilityMap(Data f) async {
+    final lat = (f['lat'] as num?)?.toDouble();
+    final lng = (f['lng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return;
+    final distanceOrigin = facilityDistanceOrigin;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: canvas,
+      showDragHandle: true,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              f['name'].toString(),
+              style: titleStyle.copyWith(fontSize: 20),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${facilityKind(f['kind']?.toString())} · ${f['address']}',
+              style: secondary,
+            ),
+            const SizedBox(height: 14),
+            ApproximateLocationMap(latitude: lat, longitude: lng),
+            const SizedBox(height: 12),
+            Text(
+              '${facilityDistance(f)} from $distanceOrigin.',
+              style: secondary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   List<Widget> home() => [
     reportHero(),
     heading('Report overview'),
@@ -394,6 +566,38 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         'No active reports. Your updates will appear here.',
       ),
     ...tickets.where(active).take(3).map(row),
+    Row(
+      children: [
+        Expanded(child: heading('Nearby facilities')),
+        TextButton(
+          onPressed: facilitiesBusy
+              ? null
+              : () => loadFacilities(reposition: true),
+          child: const Text('Refresh'),
+        ),
+      ],
+    ),
+    if (facilitiesFromEstate && facilities.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 8),
+        child: Text(
+          'Distances measured from $facilityDistanceOrigin.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    if (facilitiesFailed)
+      emptyView(
+        Icons.place_outlined,
+        'Could not load nearby facilities. Tap Refresh to try again.',
+      )
+    else if (facilities.isEmpty)
+      emptyView(
+        Icons.place_outlined,
+        facilitiesBusy
+            ? 'Looking for facilities near you…'
+            : 'No facilities listed yet.',
+      ),
+    ...facilities.take(3).map(facilityRow),
     heading('Community notices'),
     if (news.isEmpty) emptyView(Icons.campaign_outlined, 'No current notices.'),
     for (final n in news)

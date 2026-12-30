@@ -117,6 +117,15 @@ class ResidentApi {
     }
     if (path == '/catalogue') return await sb.rpc('catalogue') as Data;
 
+    if (path == '/facilities/nearby') {
+      final rows = await sb.rpc('nearby_facilities', params: {
+        'p_lat': data?['lat'],
+        'p_lng': data?['lng'],
+        'p_limit': data?['limit'] ?? 5,
+      }) as List;
+      return rows.cast<Data>();
+    }
+
     if (path == '/me') {
       if (verb == 'PATCH') return _saveProfile(data ?? const {});
       return _profile();

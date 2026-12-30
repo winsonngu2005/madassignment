@@ -338,10 +338,10 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-check" aria-hidden="true" />
                   Accept
                 </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
+                {isAssigned && <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
                   <i className="fa-solid fa-ban" aria-hidden="true" />
                   Reject
-                </button>
+                </button>}
               </>
             )}
             {ticket.status === 'accepted' && (
@@ -351,10 +351,10 @@ export default function TicketDetailPage() {
                   Start Processing
                 </button>
                 {assistanceButton}
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
+                {isAssigned && <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('reject')}>
                   <i className="fa-solid fa-ban" aria-hidden="true" />
                   Reject
-                </button>
+                </button>}
               </>
             )}
             {ticket.status === 'in_progress' && (
@@ -748,7 +748,7 @@ export default function TicketDetailPage() {
         />
       )}
 
-      {dialog === 'reject' && (
+      {dialog === 'reject' && (isAdmin || isAssigned) && (
         <Modal busy={busy}
           title={isAdmin ? 'Reject ticket' : 'Request rejection'}
           onClose={() => setDialog(null)}

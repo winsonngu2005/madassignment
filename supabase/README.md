@@ -18,6 +18,7 @@
 | `migrations/0011_account_management.sql` | 保护公开注册的角色，登录邮箱变更时同步业务档案 |
 | `migrations/0012_ticket_workflows.sql` | 接通技工申请、管理员审批、派单、交接和完工后的自动确认 |
 | `migrations/0013_staff_directory.sql` | 员工可读取同事的工作区域、专业和在岗状态，以便申请协助 |
+| `migrations/0014_staff_self_duty.sql` | 员工可切换自己的在岗状态，管理员仍可管理员工的在岗状态 |
 
 `migrations/` 下的文件按编号顺序执行。`ops/` 下是单独的维护脚本，应按具体维护任务执行。
 
@@ -27,7 +28,7 @@
 
 第二步，项目建好后进 Settings 里的 API 页，抄两个值：Project URL 和 publishable key。
 
-第三步，在 SQL Editor 中按编号逐个执行目录里的迁移文件，最新是 `0013`。已有项目只补跑现有目录中尚未执行的文件。上线员工端网页前，确认 `0012` 已启用取消申请和管理员审批，`0013` 已启用员工同事名单。`0012` 也使用 Supabase Cron，每分钟处理已满 48 小时且仍待验收的工单。
+第三步，在 SQL Editor 中按编号逐个执行目录里的迁移文件，最新是 `0014`。已有项目只补跑现有目录中尚未执行的文件。`0012` 启用取消申请和管理员审批，`0013` 启用员工同事名单，`0014` 允许员工切换自己的在岗状态。`0012` 也使用 Supabase Cron，每分钟处理已满 48 小时且仍待验收的工单。
 
 第四步，进 Authentication 的 Providers，把 Email 的 Confirm email 关掉，测试时注册完直接能登录。
 

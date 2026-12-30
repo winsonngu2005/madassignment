@@ -18,10 +18,13 @@ interface Props {
 export default function AssistanceDialog({ ticket, staff, workerId, busy, onClose, onSubmit }: Props) {
   const pending = ticket.requests?.some(r => r.type === 'co_worker' && r.status === 'pending');
   const started = ticket.status === 'in_progress';
-  const [mode, setMode] = useState<Mode | null>(!started && !pending ? 'together' : null);
+  const isPrimary = workerId !== undefined && workerId === ticket.assignee_id;
+  const canRequestSupport = isPrimary && started;
+  const [mode, setMode] = useState<Mode | null>(!canRequestSupport && !pending ? 'together' : null);
   const [colleague, setColleague] = useState<number | ''>('');
   const [note, setNote] = useState('');
   const support = mode === 'support';
+  const canSubmit = !busy && !!colleague && (support ? canRequestSupport && !!note.trim() : mode === 'together' && !pending);
   const options = staff.filter(s =>
     s.role === 'staff' && !s.archived && s.duty_status === 'on_duty' &&
     s.id !== workerId && s.id !== ticket.assignee_id &&
@@ -46,9 +49,9 @@ export default function AssistanceDialog({ ticket, staff, workerId, busy, onClos
         {choice('together', 'Work Together', pending
           ? 'A co-worker request is awaiting admin approval.'
           : 'Keep working. A colleague joins you after admin approval.', pending)}
-        {choice('support', 'Specialist Support', started
+        {isPrimary && choice('support', 'Specialist Support', started
           ? 'Pause your work and assign a prerequisite directly to a colleague. No admin approval needed.'
-          : 'Start processing this ticket before requesting specialist support.', !started)}
+          : 'Start processing this ticket before requesting specialist support.', !canRequestSupport)}
       </fieldset>
       {mode && (options.length ? <>
         <div className="field">
@@ -64,8 +67,8 @@ export default function AssistanceDialog({ ticket, staff, workerId, busy, onClos
         </label>
       </> : <p role="status">{support ? 'No eligible specialist is on duty in Zone ' + ticket.zone + '.' : 'No other eligible co-worker is on duty.'}</p>)}
       <div className="modal-actions">
-        <button className="btn btn--primary" disabled={busy || !mode || !colleague || (support && !note.trim())}
-          onClick={() => mode && colleague && onSubmit(mode, colleague, note.trim())}>
+        <button className="btn btn--primary" disabled={!canSubmit}
+          onClick={() => canSubmit && mode && colleague && onSubmit(mode, colleague, note.trim())}>
           {support ? 'Assign support task' : mode ? 'Send to admin' : 'Select assistance type'}
         </button>
       </div>

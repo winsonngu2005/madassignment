@@ -90,6 +90,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   List<Data> facilities = const [];
   double? hereLat, hereLng;
   bool facilitiesBusy = false;
+  bool facilitiesFailed = false;
   bool facilitiesFromEstate = false;
 
   static const double estateLat = 2.3150;
@@ -396,34 +397,21 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   }
 
   Future<void> loadFacilities({bool reposition = false}) async {
-    if (facilitiesBusy) return;
-    facilitiesBusy = true;
+    if (!mounted || facilitiesBusy) return;
+    setState(() {
+      facilitiesBusy = true;
+      facilitiesFailed = false;
+    });
     if (reposition) {
       hereLat = null;
       hereLng = null;
     }
     try {
       if (hereLat == null) {
-        try {
-          final fix = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.medium,
-              timeLimit: Duration(seconds: 8),
-            ),
-          );
-          hereLat = fix.latitude;
-          hereLng = fix.longitude;
-        } catch (_) {
-          try {
-            final last = await Geolocator.getLastKnownPosition();
-            if (last != null) {
-              hereLat = last.latitude;
-              hereLng = last.longitude;
-            }
-          } catch (_) {
-            // Location is optional here; the server falls back to the community centre.
-          }
-        }
+        final fix = await facilityPosition(askPermission: reposition);
+        if (!mounted) return;
+        hereLat = fix?.latitude;
+        hereLng = fix?.longitude;
       }
       final lat = hereLat;
       final lng = hereLng;
@@ -438,16 +426,43 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         },
       ) as List;
       if (!mounted) return;
-      setState(() {
-        facilities = rows.cast<Data>();
-        facilitiesFromEstate = fromEstate;
-      });
+      facilities = rows.cast<Data>();
+      facilitiesFromEstate = fromEstate;
     } on ApiFailure {
-      // Keep the last list when a lookup fails.
+      facilitiesFailed = true;
     } finally {
-      facilitiesBusy = false;
+      if (mounted) setState(() => facilitiesBusy = false);
     }
   }
+
+  Future<Position?> facilityPosition({required bool askPermission}) async {
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && askPermission && mounted) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        return null;
+      }
+      try {
+        return await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 8),
+          ),
+        );
+      } catch (_) {
+        return await Geolocator.getLastKnownPosition();
+      }
+    } catch (_) {
+      // Location is optional; the server can use the community centre.
+      return null;
+    }
+  }
+
+  String get facilityDistanceOrigin =>
+      facilitiesFromEstate ? 'the community centre' : 'your device location';
 
   String facilityDistance(Data f) {
     final metres = (f['distance_m'] as num?)?.toDouble();
@@ -496,6 +511,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     final lat = (f['lat'] as num?)?.toDouble();
     final lng = (f['lng'] as num?)?.toDouble();
     if (lat == null || lng == null) return;
+    final distanceOrigin = facilityDistanceOrigin;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: canvas,
@@ -519,7 +535,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
             ApproximateLocationMap(latitude: lat, longitude: lng),
             const SizedBox(height: 12),
             Text(
-              '${facilityDistance(f)} from your current area.',
+              '${facilityDistance(f)} from $distanceOrigin.',
               style: secondary,
             ),
           ],
@@ -561,15 +577,20 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         ),
       ],
     ),
-    if (facilitiesFromEstate && !facilitiesBusy)
+    if (facilitiesFromEstate && facilities.isNotEmpty)
       Padding(
         padding: const EdgeInsets.only(left: 4, bottom: 8),
         child: Text(
-          'Distances measured from the community centre.',
+          'Distances measured from $facilityDistanceOrigin.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
-    if (facilities.isEmpty)
+    if (facilitiesFailed)
+      emptyView(
+        Icons.place_outlined,
+        'Could not load nearby facilities. Tap Refresh to try again.',
+      )
+    else if (facilities.isEmpty)
       emptyView(
         Icons.place_outlined,
         facilitiesBusy

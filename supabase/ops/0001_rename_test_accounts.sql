@@ -1,4 +1,4 @@
--- 一次性运维脚本：把三个测试账号改成 gmail 地址，并统一改密码
+-- 一次性运维脚本：把三个测试账号改成 gmail 地址
 -- 在 Supabase Dashboard 的 SQL Editor 里整份粘贴执行一次，末尾的查询会列出三条结果
 
 -- 0) 先修守卫函数：SQL Editor 里没有登录用户，按原来的写法会被判成“非管理员改邮箱”
@@ -20,24 +20,21 @@ begin
 end
 $$;
 
--- 1) 改登录邮箱与密码
+-- 1) 改登录邮箱
 update auth.users
 set email = 'admin@gmail.com',
-    encrypted_password = extensions.crypt('password123', extensions.gen_salt('bf')),
     email_confirmed_at = coalesce(email_confirmed_at, now()),
     updated_at = now()
 where email = 'admin@myhanns.test';
 
 update auth.users
 set email = 'staff@gmail.com',
-    encrypted_password = extensions.crypt('password123', extensions.gen_salt('bf')),
     email_confirmed_at = coalesce(email_confirmed_at, now()),
     updated_at = now()
 where email = 'staff@myhanns.test';
 
 update auth.users
 set email = 'resident@gmail.com',
-    encrypted_password = extensions.crypt('password123', extensions.gen_salt('bf')),
     email_confirmed_at = coalesce(email_confirmed_at, now()),
     updated_at = now()
 where email = 'resident@myhanns.test';

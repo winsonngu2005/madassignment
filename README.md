@@ -96,7 +96,7 @@ flowchart LR
 
 ## Database
 
-To use a separate Supabase project, apply the SQL files in [supabase/migrations](supabase/migrations/) from `0001` through `0008` in order. Use that project's URL and publishable key in both clients.
+For a new Supabase project, apply the SQL files in [supabase/migrations](supabase/migrations/) from `0001` through `0010` in order. For an existing project, apply only the migrations that haven't run yet, in the same order. Migration [`0010_facilities.sql`](supabase/migrations/0010_facilities.sql) creates the table and query used by **Nearby facilities**. See the [Supabase setup guide](supabase/README.md) for the full migration list. Use that project's URL and publishable key in both clients.
 
 For Flutter, pass the values when running or building the app. Use the same flags with `flutter.bat build apk --debug` to build an APK for your project.
 

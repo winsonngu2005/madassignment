@@ -2,7 +2,7 @@
 
 这个目录放的是迁移到 Supabase 的数据库层，以及客户端换掉传输层之后的说明。
 
-## 现在有哪五个文件
+## 数据库迁移
 
 | 文件 | 作用 |
 |---|---|
@@ -11,8 +11,13 @@
 | `migrations/0003_functions.sql` | 业务函数：提交报修、接单、开工、完工、确认或返工、评分、取消、拒单、派工、退回队列，以及发帖和举报 |
 | `migrations/0004_seed.sql` | 八个工单分类的初始数据 |
 | `migrations/0005_client_api.sql` | 客户端专用读取接口：工单列表、分类目录、公告与论坛、站内消息、版本号、改资料、推送设备、后台统计 |
+| `migrations/0006_bundle_fix.sql` | 补齐工单详情的时间线与完工照片 |
+| `migrations/0007_admin_api.sql` | 网页后台的账号、申请、社区审核和工单管理接口 |
+| `migrations/0008_statistics_fix.sql` | 补齐后台统计所需的平均处理时长和地图点位 |
+| `migrations/0009_guard_service_context.sql` | 调整账号字段保护规则，支持服务端维护操作 |
+| `migrations/0010_facilities.sql` | 创建 `public.facilities` 和 `nearby_facilities` 查询函数，并写入八笔初始设施资料 |
 
-五个文件必须按编号顺序执行，后面的依赖前面的表、函数和策略。
+`migrations/` 下的文件按编号顺序执行。`ops/` 下是单独的维护脚本，应按具体维护任务执行。
 
 ## 执行顺序
 
@@ -20,7 +25,7 @@
 
 第二步，项目建好后进 Settings 里的 API 页，抄两个值：Project URL 和 publishable key。
 
-第三步，打开左边菜单的 SQL Editor，依次整段执行 0001 到 0005。每段单独跑，看到 Success. No rows returned 再跑下一段。
+第三步，在 SQL Editor 中逐个执行迁移文件。新项目从 `0001` 执行到 `0010`。已有项目按编号补齐尚未执行的迁移。例如，已执行到 `0008` 的项目只需接着执行 `0009` 和 `0010`。`0010` 执行成功时会返回设施数量，新建项目应显示 `8`。
 
 第四步，进 Authentication 的 Providers，把 Email 的 Confirm email 关掉，测试时注册完直接能登录。
 
@@ -33,7 +38,7 @@
 | attempts | 保留但不对客户端开放 | 只做限流审计 |
 | media | 改成存 storage_path，不再存 JPEG 二进制 | 数据库只有 500 MB，照片放 Storage 的 1 GB 里 |
 | push_devices | 从按会话摘要改挂到 user_id 上 | 没有自建会话了 |
-| facilities | 不迁移 | 原库里没有对应迁移文件，代码也不读它 |
+| facilities | 由 `0010` 创建 `public.facilities` | 居民首页使用 `nearby_facilities` 按距离查询设施 |
 | 其余表 | 字段基本原样，enum 和 json 用 PostgreSQL 原生类型 | 减少手工转换的出错面 |
 
 工单的业务字段仍然集中放在 `tickets.details` 这个 jsonb 里，键名和 PHP 版本保持一致，包括 zone、priority、category_code、offered_staff_ids、work_tasks、requests、photo_urls、acceptance_status、rating。读取时由 `ticket_json` 把行和 details 拼平，客户端拿到的还是原来那种 `t['title']` 的形状。
@@ -47,6 +52,7 @@
 | `ticket_action` | 工单 id、动作名、补充数据 | 接单、开工、完工、确认、返工、评分、取消、拒单、派工、退回队列 |
 | `list_tickets` | 可选的 scope | 当前用户能看的工单列表，新的在前 |
 | `catalogue` | 无 | 分类、区域、职业三个下拉的数据 |
+| `nearby_facilities` | 可选的 `p_lat`、`p_lng` 和 `p_limit` | 按距离返回设施。未传坐标时以社区中心为起点 |
 | `feed` | 是否只要公告 | 公告或论坛列表，带点赞数和点赞状态 |
 | `post_create` / `post_like` / `post_react` | 见函数签名 | 发帖、回复、点赞开关、举报 |
 | `change_revision` | 无 | 版本号，客户端每三秒问一次，变了才刷新 |
@@ -57,15 +63,15 @@
 
 ## 客户端改了什么
 
-只换了传输层，界面代码没动。`lib/live/api.dart` 里的 `ResidentApi` 保留原来那套 `call('/tickets/12/accept')` 的写法，内部把每个路径翻译成一次 Supabase 的 rpc 或表操作，登录换成 Supabase Auth，报修照片先传到 Storage 的 `tickets` 桶再把路径交给 `submit_report`，读工单时把照片路径换成带签名的临时地址。
+`lib/live/api.dart` 里的 `ResidentApi` 保留 `call('/tickets/12/accept')` 这样的调用方式，内部将路径映射到 Supabase 函数或表操作。登录使用 Supabase Auth，报修照片先上传到 Storage 的 `tickets` 桶，读取工单时通过带签名的临时地址访问照片。
 
 `lib/main.dart` 启动时先初始化 Supabase。`pubspec.yaml` 加了 `supabase_flutter`。`lib/live/detail.dart` 的照片组件现在同时接受绝对地址和老式的相对路径。
+
+验证附近设施时，用居民账号登录并打开首页。**Nearby facilities** 最多显示三个设施。点击 **Refresh** 可以更新定位。定位不可用或距离社区超过 25 公里时，列表和地图详情会注明距离从社区中心计算。
 
 原来 `test` 目录下四个用 MockClient 打桩的 HTTP 测试是针对 PHP 接口写的，接口不存在了它们必然失败，已经移到 `test/obsolete_http_mocks` 并改名为 .txt 留档，不再参与分析和测试。以后要补测试，应该围绕 rpc 的返回形状写。
 
 ## 还没做的
-
-网页后台还没换，`admin/src/api/realApi.ts` 仍然指向 PHP 接口。
 
 PHP 里还有几个支线动作没有搬过来，调用时会明确报 Action not ported yet：技工申请协同、申请延长时限、管理员审批这两类申请、技工求援换手、管理员强制接受。
 
@@ -84,14 +90,6 @@ PHP 里还有几个支线动作没有搬过来，调用时会明确报 Action no
 publishable key 可以公开，它只代表匿名身份，真正的权限由 RLS 决定。secret key 绝对不能进仓库，也不能打进 APK，它能绕过所有策略。
 
 照片桶 `tickets` 是私有的，客户端要拿图得先请求带签名的临时链接，不能直接把路径拼成公开网址。
-
-## 后面追加的三个文件
-
-| 文件 | 作用 |
-|---|---|
-| `migrations/0005_client_api.sql` | 客户端读取层：拼平的工单 JSON、工单列表、分类与区域、公告与论坛、点赞、版本号、改资料、推送设备 |
-| `migrations/0006_bundle_fix.sql` | 修工单详情：时间线补上 `created_at`，完工照片按时间就近挂到完工那条日志，解决详情页读到 null 崩溃 |
-| `migrations/0007_admin_api.sql` | 网页后台的管理接口：员工与居民的读写、待审申请、社区审核与下架、工单编辑与删除、统计 |
 
 ## 网页后台怎么连过来
 

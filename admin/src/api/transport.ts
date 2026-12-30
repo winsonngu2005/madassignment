@@ -29,7 +29,10 @@ const STATUS: Record<string, number> = {
 
 function fail(error: { message?: string; code?: string } | null, fallback = 'Request failed.'): never {
   const status = STATUS[error?.code ?? ''] ?? 500;
-  const message = (error?.message ?? fallback).replace(/^.*?:\s*/, '');
+  const message = error?.message?.trim();
+  if (error?.code === '0A000' && message?.startsWith('Action not ported yet:')) {
+    throw new ApiError('The Supabase ticket workflow update is required for this action.', status);
+  }
   throw new ApiError(message || fallback, status);
 }
 
@@ -267,8 +270,10 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
   // ---- 员工 ----
   if (route === '/admin/staff') {
     if (verb === 'POST') return saveAccount<T>('staff', (body ?? {}) as Data);
-    const includeInactive = params.get('include_inactive') === '1';
-    return (await rpc<Data[]>('admin_staff', { p_include_inactive: includeInactive })) as T;
+    if (params.get('include_inactive') === '1') {
+      return (await rpc<Data[]>('admin_staff', { p_include_inactive: true })) as T;
+    }
+    return (await rpc<Data[]>('staff_directory')) as T;
   }
 
   const staff = /^\/admin\/staff\/([^/]+)(?:\/(duty))?$/.exec(route);

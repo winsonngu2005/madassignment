@@ -381,8 +381,7 @@ export default function StaffZonesPage() {
                   <th>Staff</th>
                   <th>Zones</th>
                   <th>Professions</th>
-                  <th>Contact</th>
-                  <th>Phone</th>
+                  {(isAdmin || USE_MOCK) && <><th>Contact</th><th>Phone</th></>}
                   <th>Duty</th>
                   {isAdmin && <th>Actions</th>}
                 </tr>
@@ -403,10 +402,10 @@ export default function StaffZonesPage() {
                       )}
                     </td>
                     <td data-label="Professions">{editingStaff?.id === s.id ? <div className="chip-row">{PROFESSIONS.map((p) => <button key={p.code} type="button" className={`chip${editingStaff.professions.includes(p.code) ? ' is-on' : ''}`} disabled={savingStaff !== null} onClick={() => setEditingStaff({ ...editingStaff, professions: editingStaff.professions.includes(p.code) ? editingStaff.professions.filter((code) => code !== p.code) : [...editingStaff.professions, p.code] })}>{p.label}</button>)}</div> : s.professions.length ? s.professions.map(professionLabel).join(', ') : '—'}</td>
-                    <td data-label="Contact" className="mono">
+                    {(isAdmin || USE_MOCK) && <><td data-label="Contact" className="mono">
                       {editingStaff?.id === s.id ? <input aria-label="Staff email" type="email" value={editingStaff.email} onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })} /> : s.email}
                     </td>
-                    <td data-label="Phone" className="mono">{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td>
+                    <td data-label="Phone" className="mono">{editingStaff?.id === s.id ? <input aria-label="Staff phone" type="tel" value={editingStaff.phone} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} /> : s.phone || '—'}</td></>}
                     <td data-label="Duty"><span className={`duty-status${s.archived || s.duty_status === 'off_duty' ? ' is-off' : ''}`}>{s.archived ? 'Deactivated' : s.duty_status === 'off_duty' ? 'Off Duty' : 'On Duty'}</span></td>
                     {isAdmin && (
                       <td data-label="Actions">

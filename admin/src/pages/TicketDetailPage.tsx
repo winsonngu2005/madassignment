@@ -100,12 +100,14 @@ export default function TicketDetailPage() {
       if (current !== generation.current) return;
       setBundle(updated);
       setError('');
-      setStaff(await api.listStaff());
     } catch (err) {
       if (current !== generation.current) return;
       if (err instanceof ApiError && [403,404].includes(err.status)) setBundle(null);
       setError(err instanceof Error ? err.message : 'Could not refresh the ticket.');
+      return;
     }
+    const colleagues = await api.listStaff().catch(() => undefined);
+    if (colleagues && current === generation.current) setStaff(colleagues);
   }, loading || busy || !!confirmation || !!dialog || !!viewerPhoto);
 
   const load = useCallback(async () => {
@@ -220,7 +222,8 @@ export default function TicketDetailPage() {
 
   const pendingRequests = (ticket.requests ?? []).filter((r) => r.status === 'pending');
   const handledRequests = (ticket.requests ?? []).filter((r) => r.status !== 'pending');
-  const isMine = ticket.is_public || user?.id === ticket.assignee_id || user?.id === ticket.co_assignee_id || ticket.offered_staff_ids?.includes(user?.id ?? -1);
+  const isAssigned = !!user && (user.id === ticket.assignee_id || user.id === ticket.co_assignee_id);
+  const isMine = ticket.is_public || isAssigned || ticket.offered_staff_ids?.includes(user?.id ?? -1);
 
   return (
     <>
@@ -376,10 +379,10 @@ export default function TicketDetailPage() {
                   <i className="fa-solid fa-people-arrows" aria-hidden="true" />
                   Ask to change staff
                 </button>
-                <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('cancelReq')}>
+                {isAssigned && <button className="btn btn--danger" disabled={busy} onClick={() => setDialog('cancelReq')}>
                   <i className="fa-solid fa-circle-xmark" aria-hidden="true" />
                   Ask to cancel
-                </button>
+                </button>}
               </>
             )}
           </div>

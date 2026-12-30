@@ -96,7 +96,7 @@ flowchart LR
 
 ## Database
 
-Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0012`. An existing project only needs the files it hasn't applied. Deploy the `admin-accounts` Edge Function for account creation and email changes in the dashboard. See the [Supabase setup guide](supabase/README.md) for migration and deployment details. Use that project's URL and publishable key in both clients.
+Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0013`. An existing project only needs the files it hasn't applied. Deploy the `admin-accounts` Edge Function for account creation and email changes in the dashboard. See the [Supabase setup guide](supabase/README.md) for migration and deployment details. Use that project's URL and publishable key in both clients.
 
 For Flutter, pass the values when running or building the app. Use the same flags with `flutter.bat build apk --debug` to build an APK for your project.
 

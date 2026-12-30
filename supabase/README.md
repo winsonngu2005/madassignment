@@ -15,7 +15,8 @@
 | `migrations/0007_admin_api.sql` | 网页后台的账号、申请、社区审核和工单管理接口 |
 | `migrations/0008_statistics_fix.sql` | 补齐后台统计所需的平均处理时长和地图点位 |
 | `migrations/0009_guard_service_context.sql` | 调整账号字段保护规则，支持服务端维护操作 |
-| `migrations/0010_facilities.sql` | 创建 `public.facilities` 和 `nearby_facilities` 查询函数，并写入八笔初始设施资料 |
+| `migrations/0011_account_management.sql` | 保护公开注册的角色，登录邮箱变更时同步业务档案 |
+| `migrations/0012_ticket_workflows.sql` | 接通技工申请、管理员审批、派单、交接和完工后的自动确认 |
 
 `migrations/` 下的文件按编号顺序执行。`ops/` 下是单独的维护脚本，应按具体维护任务执行。
 
@@ -25,7 +26,7 @@
 
 第二步，项目建好后进 Settings 里的 API 页，抄两个值：Project URL 和 publishable key。
 
-第三步，在 SQL Editor 中逐个执行迁移文件。新项目从 `0001` 执行到 `0010`。已有项目按编号补齐尚未执行的迁移。例如，已执行到 `0008` 的项目只需接着执行 `0009` 和 `0010`。`0010` 执行成功时会返回设施数量，新建项目应显示 `8`。
+第三步，在 SQL Editor 中按编号逐个执行目录里的迁移文件，最新是 `0012`。已有项目只补跑现有目录中尚未执行的文件。`0012` 使用 Supabase Cron，每分钟处理已满 48 小时且仍待验收的工单。
 
 第四步，进 Authentication 的 Providers，把 Email 的 Confirm email 关掉，测试时注册完直接能登录。
 
@@ -38,7 +39,6 @@
 | attempts | 保留但不对客户端开放 | 只做限流审计 |
 | media | 改成存 storage_path，不再存 JPEG 二进制 | 数据库只有 500 MB，照片放 Storage 的 1 GB 里 |
 | push_devices | 从按会话摘要改挂到 user_id 上 | 没有自建会话了 |
-| facilities | 由 `0010` 创建 `public.facilities` | 居民首页使用 `nearby_facilities` 按距离查询设施 |
 | 其余表 | 字段基本原样，enum 和 json 用 PostgreSQL 原生类型 | 减少手工转换的出错面 |
 
 工单的业务字段仍然集中放在 `tickets.details` 这个 jsonb 里，键名和 PHP 版本保持一致，包括 zone、priority、category_code、offered_staff_ids、work_tasks、requests、photo_urls、acceptance_status、rating。读取时由 `ticket_json` 把行和 details 拼平，客户端拿到的还是原来那种 `t['title']` 的形状。
@@ -52,7 +52,6 @@
 | `ticket_action` | 工单 id、动作名、补充数据 | 接单、开工、完工、确认、返工、评分、取消、拒单、派工、退回队列 |
 | `list_tickets` | 可选的 scope | 当前用户能看的工单列表，新的在前 |
 | `catalogue` | 无 | 分类、区域、职业三个下拉的数据 |
-| `nearby_facilities` | 可选的 `p_lat`、`p_lng` 和 `p_limit` | 按距离返回设施。未传坐标时以社区中心为起点 |
 | `feed` | 是否只要公告 | 公告或论坛列表，带点赞数和点赞状态 |
 | `post_create` / `post_like` / `post_react` | 见函数签名 | 发帖、回复、点赞开关、举报 |
 | `change_revision` | 无 | 版本号，客户端每三秒问一次，变了才刷新 |
@@ -67,13 +66,9 @@
 
 `lib/main.dart` 启动时先初始化 Supabase。`pubspec.yaml` 加了 `supabase_flutter`。`lib/live/detail.dart` 的照片组件现在同时接受绝对地址和老式的相对路径。
 
-验证附近设施时，用居民账号登录并打开首页。**Nearby facilities** 最多显示三个设施。点击 **Refresh** 可以更新定位。定位不可用或距离社区超过 25 公里时，列表和地图详情会注明距离从社区中心计算。
-
 原来 `test` 目录下四个用 MockClient 打桩的 HTTP 测试是针对 PHP 接口写的，接口不存在了它们必然失败，已经移到 `test/obsolete_http_mocks` 并改名为 .txt 留档，不再参与分析和测试。以后要补测试，应该围绕 rpc 的返回形状写。
 
 ## 还没做的
-
-PHP 里还有几个支线动作没有搬过来，调用时会明确报 Action not ported yet：技工申请协同、申请延长时限、管理员审批这两类申请、技工求援换手、管理员强制接受。
 
 老数据还没导。旧库是 MySQL 格式，要转成 CSV 再导入，media 里那张照片要单独搬到 Storage。
 
@@ -104,7 +99,6 @@ VITE_SUPABASE_KEY=sb_publishable_l5Lma8tbeyqWBeWebUBKCw_ohowrH2f
 
 复制 `.env.example` 成 `.env.local` 再跑 `npm run dev` 即可。
 
-## 还没迁到云端的两块
+## 部署后台账号管理
 
-1. 员工申请审批（co_worker、more_time、reassign、reject_review 的批准与驳回）还是返回 `Action not ported yet`，网页点这些按钮会提示 501。
-2. 推送要靠 Edge Function，原来的 PHP 常驻进程已经没有了。
+应用 `0011` 后，在已链接到目标项目的仓库中运行 `supabase functions deploy admin-accounts`。函数在服务端验证管理员身份，使用 Supabase Auth 创建账号和修改登录邮箱。浏览器继续使用 publishable key。公开注册会创建居民；新环境的首位管理员由负责部署的人从受控后台设置。

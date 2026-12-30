@@ -152,7 +152,7 @@ export interface TicketFilter {
   status?: TicketStatus | '';
   category_id?: number | '';
   zone?: Zone | '';
-  assignee_id?: number | '';
+  assignee_id?: number | string;
   priority?: Priority | '';
   search?: string;
   /** 'unassigned' — admin: needs manual assignment; staff: the public pool. */

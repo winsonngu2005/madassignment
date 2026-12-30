@@ -96,7 +96,7 @@ flowchart LR
 
 ## Database
 
-For a new Supabase project, apply the SQL files in [supabase/migrations](supabase/migrations/) from `0001` through `0010` in order. For an existing project, apply only the migrations that haven't run yet, in the same order. Migration [`0010_facilities.sql`](supabase/migrations/0010_facilities.sql) creates the table and query used by **Nearby facilities**. See the [Supabase setup guide](supabase/README.md) for the full migration list. Use that project's URL and publishable key in both clients.
+Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0012`. An existing project only needs the files it hasn't applied. Deploy the `admin-accounts` Edge Function for account creation and email changes in the dashboard. See the [Supabase setup guide](supabase/README.md) for migration and deployment details. Use that project's URL and publishable key in both clients.
 
 For Flutter, pass the values when running or building the app. Use the same flags with `flutter.bat build apk --debug` to build an APK for your project.
 
@@ -125,7 +125,7 @@ npm.cmd --prefix admin run build
 
 To check that both clients use the same Supabase project, [follow a ticket](#follow-a-ticket). The earlier Flutter HTTP tests are archived under [test/obsolete_http_mocks](test/obsolete_http_mocks/).
 
-For offline submission, sign in while online, turn on airplane mode and submit a report. Look for the pending report under **My reports**. Restore the connection and open **My reports** to sync or select **Retry**. Background push delivery, worker assistance requests and request approvals are still pending in the Supabase version.
+For offline submission, sign in while online, turn on airplane mode and submit a report. Look for the pending report under **My reports**. Restore the connection and open **My reports** to sync or select **Retry**. Background push delivery is still pending in the Supabase version.
 
 ## Further reading
 

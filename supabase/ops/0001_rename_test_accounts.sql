@@ -41,8 +41,7 @@ where email = 'resident@myhanns.test';
 
 -- 2) 同步登录身份表，否则用新邮箱登录会找不到账号
 update auth.identities i
-set provider_id = u.email,
-    identity_data = jsonb_set(i.identity_data, '{email}', to_jsonb(u.email::text), true)
+set identity_data = jsonb_set(i.identity_data, '{email}', to_jsonb(u.email::text), true)
 from auth.users u
 where i.user_id = u.id
   and i.provider = 'email'

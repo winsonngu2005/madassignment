@@ -566,7 +566,7 @@ const createMockApi = (databaseKey: string) => ({
       if (filter.category_id && t.category_id !== filter.category_id) return false;
       if (filter.priority && t.priority !== filter.priority) return false;
       if (filter.zone && t.zone !== filter.zone) return false;
-      if (filter.assignee_id && t.assignee_id !== filter.assignee_id) return false;
+      if (filter.assignee_id && String(t.assignee_id) !== String(filter.assignee_id)) return false;
       if (filter.scope === 'unassigned' && !needsAssignment(t)) return false;
       if (filter.scope === 'own' && t.assignee_id !== actor?.id) return false;
       if (q) {

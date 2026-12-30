@@ -1,7 +1,7 @@
 // Supabase 传输层：把原来打 PHP 的路径翻译成 rpc 与表操作。
 // 界面、auth、统计的代码都不改，只换这一层。
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient, FunctionsHttpError } from '@supabase/supabase-js';
 import { ApiError } from './errors';
 import { authStorage, USER_KEY } from './keys';
 
@@ -17,6 +17,10 @@ export const sb = createClient(url, key, {
 const STATUS: Record<string, number> = {
   '28000': 401,
   '42501': 403,
+  '22023': 400,
+  '22007': 400,
+  '22P02': 400,
+  '23514': 400,
   '23505': 409,
   P0002: 404,
   '40001': 409,
@@ -37,6 +41,19 @@ function id(value: string): number | string {
 async function rpc<T>(name: string, params: Data = {}): Promise<T> {
   const { data, error } = await sb.rpc(name, params);
   if (error) fail(error, `Call to ${name} failed.`);
+  return data as T;
+}
+
+async function saveAccount<T>(kind: 'staff' | 'resident', profile: Data, accountId?: string): Promise<T> {
+  const { data, error } = await sb.functions.invoke<T>('admin-accounts', {
+    body: { kind, id: accountId, profile },
+  });
+  if (error instanceof FunctionsHttpError) {
+    const response = error.context as Response;
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.message ?? 'Could not save the account.', response.status);
+  }
+  if (error) throw new ApiError(error.message, 500);
   return data as T;
 }
 
@@ -201,13 +218,12 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
       return (await bundleOf(await rpc<Data>('admin_ticket_edit', { p_id: ticketId, p_payload: body ?? {} }))) as T;
     }
 
-    if (action === 'support' || action === 'request' || action.startsWith('requests')) {
-      throw new ApiError('Action not ported yet.', 501);
-    }
-
+    const review = /^requests\/(\d+)\/(approve|reject)$/.exec(action);
     const map: Record<string, string> = {
       accept: 'accept',
-      'force-accept': 'accept',
+      'force-accept': 'force_accept',
+      support: 'support',
+      request: 'request',
       assign: 'assign',
       start: 'start',
       complete: 'complete',
@@ -215,10 +231,11 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
       release: 'release',
       cancel: 'cancel',
     };
-    const name = map[action];
+    const name = review ? `${review[2]}_request` : map[action];
     if (!name) throw new ApiError('Unknown endpoint', 404);
 
     let payload: Data = (body as Data) ?? {};
+    if (review) payload = { request_id: Number(review[1]) };
     if (action === 'complete' && body instanceof FormData) {
       const note = String(body.get('note') ?? '');
       const relay = String(body.get('relay_tasks') ?? '');
@@ -249,7 +266,7 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
 
   // ---- 员工 ----
   if (route === '/admin/staff') {
-    if (verb === 'POST') return (await rpc<Data>('admin_staff_save', { p_id: null, p_payload: body ?? {} })) as T;
+    if (verb === 'POST') return saveAccount<T>('staff', (body ?? {}) as Data);
     const includeInactive = params.get('include_inactive') === '1';
     return (await rpc<Data[]>('admin_staff', { p_include_inactive: includeInactive })) as T;
   }
@@ -264,18 +281,20 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
       await rpc('admin_staff_delete', { p_id: staffId });
       return undefined as T;
     }
-    return (await rpc<Data>('admin_staff_save', { p_id: staffId, p_payload: body ?? {} })) as T;
+    const profile = (body ?? {}) as Data;
+    if (profile.email !== undefined) return saveAccount<T>('staff', profile, staff[1]);
+    return (await rpc<Data>('admin_staff_save', { p_id: staffId, p_payload: profile })) as T;
   }
 
   // ---- 居民 ----
   if (route === '/admin/residents') {
-    if (verb === 'POST') return (await rpc<Data>('admin_resident_save', { p_id: null, p_payload: body ?? {} })) as T;
+    if (verb === 'POST') return saveAccount<T>('resident', (body ?? {}) as Data);
     return (await rpc<Data[]>('admin_residents')) as T;
   }
 
   const resident = /^\/admin\/residents\/([^/]+)$/.exec(route);
   if (resident) {
-    return (await rpc<Data>('admin_resident_save', { p_id: id(resident[1]), p_payload: body ?? {} })) as T;
+    return saveAccount<T>('resident', (body ?? {}) as Data, resident[1]);
   }
 
   // ---- 社区 ----

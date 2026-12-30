@@ -70,7 +70,7 @@ export default function TicketsPage() {
   const priority = (params.get('priority') || '') as Priority | '';
   const category = Number(params.get('category')) || '';
   const zone = (params.get('zone') || '') as Zone | '';
-  const assignee = Number(params.get('assignee')) || '';
+  const assignee = params.get('assignee') ?? '';
   const dueBucket = (params.get('due') || '') as '' | 'none' | 'almost' | 'overdue';
   const search = params.get('search') || '';
   const sort = (params.get('sort') || 'priority') as SortKey;
@@ -177,7 +177,7 @@ export default function TicketsPage() {
   const savePoolRow = async (ticket: Ticket) => {
     setPendingRow({id: ticket.id, action: 'save'});
     const edit = rowEdits[ticket.id] ?? {};
-    const dueAt = edit.dueChoice === 'none' ? null : edit.dueChoice && edit.dueChoice !== 'existing' ? new Date(Date.now() + Number(edit.dueChoice) * 86_400_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace('T', ' ') : ticket.due_at ?? null;
+    const dueAt = edit.dueChoice === 'none' ? null : edit.dueChoice && edit.dueChoice !== 'existing' ? new Date(Date.now() + Number(edit.dueChoice) * 86_400_000).toISOString() : ticket.due_at ?? null;
     try {
       if (edit.assigneeId && dueAt) await withProgress(api.assignTicket(ticket.id, { assignee_id: edit.assigneeId, priority: ticket.priority, due_at: dueAt }));
       else if (edit.assigneeId) await withProgress(api.editTicket(ticket.id, { assignee_id: edit.assigneeId, due_at: dueAt }));
@@ -311,7 +311,7 @@ export default function TicketsPage() {
                 ariaLabel="Filter by staff"
                 options={[
                   { value: '' as const, label: 'All staff' },
-                  ...staff.map((s) => ({ value: s.id, label: s.name })),
+                  ...staff.map((s) => ({ value: String(s.id), label: s.name })),
                 ]}
               />}
             </>

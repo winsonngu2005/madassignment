@@ -25,12 +25,12 @@ function pad(n: number) {
 
 /** 'YYYY-MM-DD HH:MM:SS' -> 'YYYY-MM-DDTHH:MM' for <input type="datetime-local"> */
 function toLocalInput(ts: string): string {
-  if(ts.endsWith('Z')) return defaultDue(0,new Date(ts));
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(ts)) return defaultDue(0, new Date(ts));
   return ts.slice(0, 16).replace(' ', 'T');
 }
 
 function fromLocalInput(v: string): string {
-  return `${v.replace('T', ' ')}:00`;
+  return new Date(v).toISOString();
 }
 
 function defaultDue(slaHours: number, base: Date = new Date()): string {
@@ -640,8 +640,9 @@ export default function TicketDetailPage() {
           </label>
           <div className="modal-actions">
             <button className="btn btn--primary" disabled={busy || !assigneeId || !assignDue} onClick={() => {
+              if (!assigneeId) return;
               const payload: AssignPayload = {
-                assignee_id: Number(assigneeId),
+                assignee_id: assigneeId,
                 priority: assignPriority,
                 due_at: ticket.due_at && toLocalInput(ticket.due_at) === assignDue
                   ? ticket.due_at

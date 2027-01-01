@@ -64,3 +64,12 @@ export function displayTime(value?: string | null) {
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'medium' });
 }
+
+export function extensionDeadlineFloor(currentDue?: string | null) {
+  const deadline = currentDue ? Date.parse(currentDue.replace(' ', 'T')) : 0;
+  return Math.max(Date.now(), Number.isFinite(deadline) ? deadline : 0);
+}
+
+export function isLaterExtension(proposed?: string | null, currentDue?: string | null) {
+  return !!proposed && Date.parse(proposed.replace(' ', 'T')) > extensionDeadlineFloor(currentDue);
+}

@@ -29,6 +29,7 @@ import { CATEGORY_PROFESSIONS } from '../professions';
 import { authStorage, USER_KEY } from '../keys';
 import { computeStatsFor } from '../stats';
 import { needsAssignment } from '../../queue';
+import { isLaterExtension } from '../../util';
 import { Db, buildSeed, iso, seedCommunityPosts, seedSandboxHistory, seedSandboxRequests, seedSandboxResidents, updateSampleResidentEmails } from './db';
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 3, normal: 2, low: 1 };
@@ -917,7 +918,9 @@ const createMockApi = (databaseKey: string) => ({
     const t = db.tickets.find((x) => x.id === id);
     if (!t) throw new Error('Ticket not found.');
     if (t.status !== 'in_progress') throw new Error(`More time can be requested only on in-progress tickets (current: ${t.status}).`);
-    if (!newDueAt) throw new Error('A new target completion time is required.');
+    if (!isLaterExtension(newDueAt, t.due_at)) {
+      throw new Error('Choose a future deadline later than the current deadline.');
+    }
     newRequest(db, t, 'more_time', { new_due_at: newDueAt, reason: reason?.trim() || null });
     t.updated_at = iso(new Date());
     pushLog(db, t, t.status, t.status, `${staff.name} requested an extension to ${newDueAt} — waiting for admin approval.`);
@@ -962,6 +965,9 @@ const createMockApi = (databaseKey: string) => ({
     if (!t) throw new Error('Ticket not found.');
     const req = (t.requests ?? []).find((r) => r.id === requestId && r.status === 'pending');
     if (!req) throw new Error('Request not found or already handled.');
+    if (req.type === 'more_time' && !isLaterExtension(req.new_due_at, t.due_at)) {
+      throw new Error('Choose a future deadline later than the current deadline.');
+    }
     req.status = 'approved';
     const who = req.from_staff_name;
     switch (req.type) {

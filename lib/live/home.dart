@@ -86,6 +86,9 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   List<Data> get news => dashboard.state.news;
   List<Data> get posts => dashboard.state.posts;
   List<Data> get alerts => dashboard.state.alerts;
+  List<int> _inboxCursors = const [];
+  List<Data> _olderInboxAlerts = const [];
+  bool _olderInboxHasMore = false, _inboxPaging = false;
   Data get catalogue => dashboard.state.catalogue;
   List<Data> facilities = const [];
   double? hereLat, hereLng;
@@ -128,15 +131,22 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   @override
   void initState() {
     super.initState();
-    if (widget.useDeviceServices) {
-      final service = ResidentPush(api, user['id'], (ticketId) {
-        if (!mounted) return;
-        if (ticketId == null) {
-          select(4);
-        } else {
-          unawaited(open(ticketId));
-        }
-      });
+    final offlineStore = offline;
+    if (offlineStore != null) {
+      final service = ResidentPush(
+        api,
+        user['id'],
+        (ticketId) {
+          if (!mounted) return;
+          if (ticketId == null) {
+            select(4);
+          } else {
+            unawaited(open(ticketId));
+          }
+        },
+        refreshInbox: () => unawaited(dashboard.refresh()),
+        offline: offlineStore,
+      );
       push = service;
       _inboxChanges = dashboard.stream.listen((state) {
         if (!state.loading && !state.offline && state.error.isEmpty) {
@@ -162,7 +172,11 @@ class _Home extends State<Home> with LiveUpdates<Home> {
 
   Future<void> refresh() async {
     await dashboard.refresh();
-    if (!dashboard.state.offline) await sendQueued();
+    if (dashboard.state.offline) return;
+    if (mounted && tab == 4 && _inboxCursors.isNotEmpty) {
+      await _showInboxPage(_inboxCursors);
+    }
+    await sendQueued();
   }
 
   Future<void> sendQueued({String? retry}) async {
@@ -174,9 +188,18 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   }
 
   Future<void> open(String id) async {
+    final service = push;
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => Detail(api, id)),
+      MaterialPageRoute(
+        builder: (_) => Detail(
+          api,
+          id,
+          syncNotifications: service == null
+              ? null
+              : () => unawaited(service.sync()),
+        ),
+      ),
     );
     if (mounted) await refresh();
   }
@@ -1365,8 +1388,13 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       operation = 'Signing out…';
     });
     try {
-      unawaited(push?.unregister());
-      await foreground(context, api.call('/auth/logout', data: {}));
+      await push?.unregister();
+      final logout = api.call('/auth/logout', data: {});
+      if (mounted) {
+        await foreground(context, logout);
+      } else {
+        await logout;
+      }
     } catch (e) {
       if (mounted) {
         message(
@@ -1455,38 +1483,108 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     ),
   );
 
-  List<Widget> inbox() => [
-    if (alerts.isEmpty) emptyView(Icons.inbox_outlined, 'Your inbox is empty.'),
-    for (final a in alerts)
-      Card(
-        child: ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 6,
-          ),
-          leading: symbol(
-            a['seen'] == 1 ? Icons.drafts_outlined : Icons.markunread,
-            color: a['seen'] == 1 ? muted : blue,
-          ),
-          title: Text(
-            a['message'],
-            style: TextStyle(
-              fontWeight: a['seen'] == 1 ? FontWeight.normal : FontWeight.bold,
+  Future<void> _showInboxPage(List<int> cursors) async {
+    if (_inboxPaging) return;
+    if (cursors.isEmpty) {
+      setState(() {
+        _inboxCursors = const [];
+        _olderInboxAlerts = const [];
+        _olderInboxHasMore = false;
+      });
+      return;
+    }
+
+    setState(() => _inboxPaging = true);
+    try {
+      final page = await api.call(
+        '/notifications/older',
+        method: 'GET',
+        data: {'before_id': cursors.last},
+      ) as Data;
+      if (!mounted) return;
+      setState(() {
+        _inboxCursors = cursors;
+        _olderInboxAlerts = (page['alerts'] as List).cast<Data>();
+        _olderInboxHasMore = page['has_more'] == true;
+      });
+    } catch (e) {
+      if (mounted) message(context, e);
+    } finally {
+      if (mounted) setState(() => _inboxPaging = false);
+    }
+  }
+
+  List<Widget> inbox() {
+    final viewingHistory = _inboxCursors.isNotEmpty;
+    final page = viewingHistory ? _olderInboxAlerts : alerts;
+    final hasOlder = viewingHistory
+        ? _olderInboxHasMore
+        : dashboard.state.hasOlderAlerts;
+    return [
+      if (viewingHistory || hasOlder)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            TextButton(
+              onPressed: !viewingHistory || _inboxPaging || busy
+                  ? null
+                  : () => _showInboxPage(
+                      _inboxCursors.sublist(0, _inboxCursors.length - 1),
+                    ),
+              child: const Text('Newer'),
             ),
-          ),
-          subtitle: Text(localTime(a['created_at']), style: secondary),
-          onTap: () async {
-            await mutate("/notifications/${a['id']}", {}, method: 'PATCH');
-            if (!mounted) return;
-            if (a['ticket_id'] != null) {
-              await open(a['ticket_id']);
-            } else {
-              setState(() => tab = a['message'].startsWith('Notice') ? 0 : 3);
-            }
-          },
+            TextButton(
+              onPressed: !hasOlder || page.isEmpty || _inboxPaging || busy
+                  ? null
+                  : () => _showInboxPage([
+                      ..._inboxCursors,
+                      page.last['id'] as int,
+                    ]),
+              child: const Text('Older'),
+            ),
+          ],
         ),
-      ),
-  ];
+      if (_inboxPaging) const LinearProgressIndicator(),
+      if (page.isEmpty) emptyView(Icons.inbox_outlined, 'Your inbox is empty.'),
+      for (final a in page)
+        Card(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 6,
+            ),
+            leading: symbol(
+              a['seen'] == true ? Icons.drafts_outlined : Icons.markunread,
+              color: a['seen'] == true ? muted : blue,
+            ),
+            title: Text(
+              a['message']?.toString() ?? '',
+              style: TextStyle(
+                fontWeight: a['seen'] == true
+                    ? FontWeight.normal
+                    : FontWeight.bold,
+              ),
+            ),
+            subtitle: Text(localTime(a['created_at']), style: secondary),
+            onTap: () async {
+              if (busy || _inboxPaging) return;
+              if (a['seen'] != true) {
+                await mutate("/notifications/${a['id']}", {}, method: 'PATCH');
+              }
+              if (!mounted) return;
+              final ticketId = a['ticket_id']?.toString();
+              if (ticketId != null && ticketId.isNotEmpty) {
+                await open(ticketId);
+              } else {
+                final notice = a['message']?.toString().startsWith('Notice') ??
+                    false;
+                select(notice ? 0 : 3);
+              }
+            },
+          ),
+        ),
+    ];
+  }
   @override
   Widget build(BuildContext context) =>
       BlocBuilder<ResidentDashboard, ResidentDashboardState>(
@@ -1495,7 +1593,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       );
 
   Widget buildDashboard(BuildContext context, ResidentDashboardState state) {
-    final count = alerts.where((a) => a['seen'] == 0).length;
+    final count = state.unreadAlerts;
     return working(
       operation,
       PopScope(
@@ -1533,7 +1631,9 @@ class _Home extends State<Home> with LiveUpdates<Home> {
                 : RefreshIndicator(
                     onRefresh: refresh,
                     child: ListView(
-                      key: PageStorageKey(tab),
+                      key: PageStorageKey(
+                        tab == 4 ? (tab, _inboxCursors.length) : tab,
+                      ),
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.fromLTRB(
                         math.max(

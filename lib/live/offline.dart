@@ -26,11 +26,18 @@ class ResidentOfflineStore {
 
   static Future<Database>? _database;
 
+  static Future<void> _createInboxReads(Database db) => db.execute('''
+    CREATE TABLE inbox_reads (
+      scope TEXT NOT NULL, inbox_id INTEGER NOT NULL,
+      PRIMARY KEY (scope, inbox_id)
+    )
+  ''');
+
   static Future<Database> _open() async {
     final root = await getDatabasesPath();
     return openDatabase(
       path.join(root, 'myhanns_live.db'),
-      version: 1,
+      version: 2,
       onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE dashboard (scope TEXT PRIMARY KEY, snapshot TEXT NOT NULL)
@@ -41,6 +48,10 @@ class ResidentOfflineStore {
             photos TEXT NOT NULL, error TEXT, PRIMARY KEY (scope, nonce)
           )
         ''');
+        await _createInboxReads(db);
+      },
+      onUpgrade: (db, oldVersion, _) async {
+        if (oldVersion < 2) await _createInboxReads(db);
       },
     );
   }
@@ -52,6 +63,31 @@ class ResidentOfflineStore {
       _database = null;
       rethrow;
     }
+  }
+
+  Future<void> enqueueInboxRead(int id) async {
+    await (await database).insert('inbox_reads', {
+      'scope': scope,
+      'inbox_id': id,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<List<int>> pendingInboxReads() async {
+    final rows = await (await database).query(
+      'inbox_reads',
+      columns: ['inbox_id'],
+      where: 'scope = ?',
+      whereArgs: [scope],
+    );
+    return rows.map((row) => row['inbox_id'] as int).toList();
+  }
+
+  Future<void> removeInboxRead(int id) async {
+    await (await database).delete(
+      'inbox_reads',
+      where: 'scope = ? AND inbox_id = ?',
+      whereArgs: [scope, id],
+    );
   }
 
   Future<Data?> readDashboard() async {

@@ -96,7 +96,7 @@ flowchart LR
 
 ## Database
 
-Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0014`. An existing project only needs the files it hasn't applied. Deploy the `admin-accounts` Edge Function for account creation and email changes in the dashboard. See the [Supabase setup guide](supabase/README.md) for migration and deployment details. Use that project's URL and publishable key in both clients.
+Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0022`. Update the web dashboard before applying `0015` so staff uploads use the new photo paths. Deploy the updated `push-dispatch` after applying `0018`, and apply `0021` before distributing the updated resident app. Deploy `admin-accounts` for account management. See the [Supabase setup guide](supabase/README.md) for deployment and Firebase configuration. Use that project's URL and publishable key in both clients.
 
 For Flutter, pass the values when running or building the app. Use the same flags with `flutter.bat build apk --debug` to build an APK for your project.
 
@@ -125,7 +125,7 @@ npm.cmd --prefix admin run build
 
 To check that both clients use the same Supabase project, [follow a ticket](#follow-a-ticket). The earlier Flutter HTTP tests are archived under [test/obsolete_http_mocks](test/obsolete_http_mocks/).
 
-For offline submission, sign in while online, turn on airplane mode and submit a report. Look for the pending report under **My reports**. Restore the connection and open **My reports** to sync or select **Retry**. Background push delivery is still pending in the Supabase version.
+For offline submission, sign in while online, turn on airplane mode and submit a report. Look for the pending report under **My reports**. Restore the connection and open **My reports** to sync or select **Retry**. To verify background push, use an installed Firebase-enabled build and the [Supabase setup guide](supabase/README.md#部署后台推送).
 
 ## Further reading
 

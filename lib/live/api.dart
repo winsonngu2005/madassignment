@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -134,12 +135,16 @@ class ResidentApi {
     if (path == '/changes') return await sb.rpc('change_revision');
 
     if (path == '/notifications') {
-      final rows = await sb.from('inbox').select().order('id', ascending: false).limit(100);
-      return (rows as List).cast<Data>();
+      return await sb.rpc('inbox_summary') as Data;
+    }
+    if (path == '/notifications/older') {
+      return await sb.rpc('inbox_page', params: {
+        'p_before_id': data?['before_id'],
+      }) as Data;
     }
     final seen = RegExp(r'^/notifications/([^/]+)$').firstMatch(path);
     if (seen != null && verb != 'GET') {
-      await sb.from('inbox').update({'seen': true}).eq('id', _id(seen.group(1)!));
+      await sb.rpc('mark_inbox_seen', params: {'p_id': _id(seen.group(1)!)});
       return null;
     }
 
@@ -201,8 +206,14 @@ class ResidentApi {
       return null;
     }
 
-    if (path == '/push-device' && verb == 'PUT') {
-      await sb.rpc('push_device', params: {'p_fid': (data?['fid'] ?? '').toString()});
+    if (path == '/push-device' && (verb == 'PUT' || verb == 'DELETE')) {
+      final displayMode = data?['display_mode'];
+      await sb.rpc(verb == 'PUT' ? 'push_device' : 'unregister_push_device',
+          params: {
+            'p_fid': (data?['fid'] ?? '').toString(),
+            if (verb == 'PUT' && displayMode != null)
+              'p_display_mode': displayMode,
+          });
       return null;
     }
 
@@ -302,10 +313,19 @@ class ResidentApi {
     }
     for (var attempt = 0; attempt < retries; attempt++) {
       final row = await sb.from('users').select().eq('id', user.id).maybeSingle();
+      if (row?['archived'] == true) {
+        if (expired != null) {
+          expired!();
+        } else {
+          token = null;
+        }
+        throw ApiFailure('This account has been deactivated.', 401);
+      }
       if (row != null) return Map<String, dynamic>.from(row);
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
-    throw ApiFailure('Profile missing for this account', 401);
+    // A revoked session may make the profile invisible to the direct query.
+    return await sb.rpc('me') as Data;
   }
 
   Future<Data?> _saveProfile(Data data) async {
@@ -329,39 +349,85 @@ class ResidentApi {
 
   // ---------- 报修提交 ----------
 
-  Future<Data> _submit(Data data, List<XFile>? photos, String? nonce, ValueChanged<double>? onUpload) async {
+  Future<Data?> _submittedReport(String nonce) async =>
+      await sb.rpc('submitted_report', params: {'p_nonce': nonce}) as Data?;
+
+  Future<Data> _submit(
+    Data data,
+    List<XFile>? photos,
+    String? nonce,
+    ValueChanged<double>? onUpload,
+  ) async {
+    final submissionId =
+        nonce ?? DateTime.now().microsecondsSinceEpoch.toString();
+    if (nonce != null) {
+      final previous = await _submittedReport(submissionId);
+      if (previous != null) return _submissionView(previous);
+    }
+
     final paths = <String>[];
     if (photos != null && photos.isNotEmpty) {
-      final uid = sb.auth.currentUser?.id ?? 'public';
+      final uid = sb.auth.currentUser?.id;
+      if (uid == null) throw ApiFailure('Sign in again', 401);
+      final folder = base64Url
+          .encode(utf8.encode(submissionId))
+          .replaceAll('=', '');
+      final storage = sb.storage.from('tickets');
       for (var i = 0; i < photos.length; i++) {
-        final bytes = await photos[i].readAsBytes();
-        final path = '$uid/${DateTime.now().millisecondsSinceEpoch}-$i.jpg';
-        await sb.storage.from('tickets').uploadBinary(
-          path,
-          bytes,
-          fileOptions: const FileOptions(contentType: 'image/jpeg'),
-        );
+        final path = '$uid/reports/$folder/$i.jpg';
+        try {
+          final bytes = await photos[i].readAsBytes();
+          await storage.uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+        } on FileSystemException {
+          throw ApiFailure('A saved photo is missing or unreadable.', 422);
+        } on StorageException catch (error) {
+          // The first upload may have succeeded before its response was lost.
+          if (error.statusCode != '409' &&
+              error.error != 'ResourceAlreadyExists' &&
+              error.error != 'KeyAlreadyExists') {
+            rethrow;
+          }
+        }
         paths.add(path);
         onUpload?.call((i + 1) / photos.length);
       }
     }
 
-    final result = await sb.rpc('submit_report', params: {
-      'p_category_id': int.tryParse((data['category_id'] ?? '').toString()),
-      'p_zone': (data['zone'] ?? '').toString(),
-      'p_priority': (data['priority'] ?? 'normal').toString(),
-      'p_title': (data['title'] ?? '').toString(),
-      'p_location': (data['location_desc'] ?? '').toString(),
-      'p_description': (data['description'] ?? '').toString(),
-      'p_nonce': nonce ?? DateTime.now().microsecondsSinceEpoch.toString(),
-      'p_photos': paths,
-      'p_lat': data['lat'] is num ? (data['lat'] as num).toDouble() : null,
-      'p_lng': data['lng'] is num ? (data['lng'] as num).toDouble() : null,
-    }) as Data;
+    Data result;
+    try {
+      result = await sb.rpc('submit_report', params: {
+        'p_category_id': int.tryParse((data['category_id'] ?? '').toString()),
+        'p_zone': (data['zone'] ?? '').toString(),
+        'p_priority': (data['priority'] ?? 'normal').toString(),
+        'p_title': (data['title'] ?? '').toString(),
+        'p_location': (data['location_desc'] ?? '').toString(),
+        'p_description': (data['description'] ?? '').toString(),
+        'p_nonce': submissionId,
+        'p_photos': paths,
+        'p_lat': data['lat'] is num ? (data['lat'] as num).toDouble() : null,
+        'p_lng': data['lng'] is num ? (data['lng'] as num).toDouble() : null,
+      }) as Data;
+    } on PostgrestException catch (error) {
+      if (error.code != '23505') rethrow;
+      final previous = await _submittedReport(submissionId);
+      if (previous == null) rethrow;
+      result = previous;
+    }
+    return _submissionView(result);
+  }
 
+  Future<Data> _submissionView(Data result) async {
     final view = result['ticket'] as Data? ?? <String, dynamic>{};
     _cleanTicket(view);
-    await _signAll([view]);
+    try {
+      await _signAll([view]).timeout(const Duration(seconds: 5));
+    } on Exception {
+      // The report is already saved. Its photos can load on the next refresh.
+    }
     return {...result, 'ticket': view};
   }
 
@@ -435,8 +501,13 @@ class ResidentApi {
     final code = e.code ?? '';
     final message = e.message;
     if (code == '28000') {
-      expired?.call();
-      return ApiFailure('Sign in again', 401);
+      final onExpired = expired;
+      if (onExpired == null) {
+        token = null;
+      } else {
+        onExpired();
+      }
+      return ApiFailure(message.isEmpty ? 'Sign in again' : message, 401);
     }
     return switch (code) {
       '42501' => ApiFailure('Permission denied', 403),

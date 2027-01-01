@@ -210,7 +210,13 @@ class _ReportTimeline extends StatelessWidget {
 class Detail extends StatefulWidget {
   final ResidentApi api;
   final String id;
-  const Detail(this.api, this.id, {super.key});
+  final VoidCallback? syncNotifications;
+  const Detail(
+    this.api,
+    this.id, {
+    super.key,
+    this.syncNotifications,
+  });
   @override
   State<Detail> createState() => _Detail();
 }
@@ -227,6 +233,12 @@ class _Detail extends State<Detail> with LiveUpdates<Detail> {
   ResidentApi get updatesApi => widget.api;
   @override
   bool get updatesPaused => busy;
+  @override
+  Future<bool> onServerReachable() async {
+    widget.syncNotifications?.call();
+    return false;
+  }
+
   @override
   Future<void> reloadVisibleData() async {
     final current = generation;

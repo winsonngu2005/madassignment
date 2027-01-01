@@ -27,8 +27,8 @@ const STATUS: Record<string, number> = {
   '0A000': 501,
 };
 
-function fail(error: { message?: string; code?: string } | null, fallback = 'Request failed.'): never {
-  const status = STATUS[error?.code ?? ''] ?? 500;
+function fail(error: { message?: string; code?: string } | null, fallback = 'Request failed.', httpStatus?: number): never {
+  const status = httpStatus === 401 ? 401 : (STATUS[error?.code ?? ''] ?? 500);
   const message = error?.message?.trim();
   if (error?.code === '0A000' && message?.startsWith('Action not ported yet:')) {
     throw new ApiError('The Supabase ticket workflow update is required for this action.', status);
@@ -42,8 +42,8 @@ function id(value: string): number | string {
 }
 
 async function rpc<T>(name: string, params: Data = {}): Promise<T> {
-  const { data, error } = await sb.rpc(name, params);
-  if (error) fail(error, `Call to ${name} failed.`);
+  const { data, error, status } = await sb.rpc(name, params);
+  if (error) fail(error, `Call to ${name} failed.`, status);
   return data as T;
 }
 
@@ -131,12 +131,17 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
     });
     if (error) fail({ message: error.message, code: error.status === 400 ? '28000' : '' }, 'Wrong email or password.');
     if (!data.session) throw new ApiError('Wrong email or password.', 401);
-    const profile = await me();
-    if (profile.role !== 'admin' && profile.role !== 'staff') {
-      await sb.auth.signOut();
-      throw new ApiError('Residents sign in from the mobile app.', 403);
+    try {
+      const profile = await me();
+      if (profile.archived === true) throw new ApiError('This account has been deactivated.', 401);
+      if (profile.role !== 'admin' && profile.role !== 'staff') {
+        throw new ApiError('Residents sign in from the mobile app.', 403);
+      }
+      return { ...profile, token: 'cookie' } as T;
+    } catch (error) {
+      await sb.auth.signOut().catch(() => undefined);
+      throw error;
     }
-    return { ...profile, token: 'cookie' } as T;
   }
 
   if (route === '/auth/logout') {
@@ -244,9 +249,10 @@ export async function supabaseRequest<T>(path: string, init: RequestInit = {}): 
       const relay = String(body.get('relay_tasks') ?? '');
       const files = body.getAll('photos[]').filter((f): f is File => f instanceof File);
       const paths: string[] = [];
+      const { data, error } = await sb.auth.getUser();
+      if (error || !data.user) throw new ApiError('Sign in again before uploading photos.', 401);
       for (const file of files) {
-        const stamp = new Date().toISOString().slice(0, 7).replace('-', '/');
-        const path = `${stamp}/${crypto.randomUUID()}.jpg`;
+        const path = `${data.user.id}/${crypto.randomUUID()}.jpg`;
         const { error } = await sb.storage.from('tickets').upload(path, file, { contentType: file.type || 'image/jpeg' });
         if (error) fail(error, 'Photo upload failed.');
         paths.push(path);

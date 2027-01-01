@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'live/api.dart';
+import 'live/push.dart';
 import 'live/resident.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
+  await showAndroidBackgroundUpdate(message);
 }
 
 Future<void> main() async {

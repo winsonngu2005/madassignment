@@ -186,23 +186,25 @@ class LocalNotificationService {
     required String title,
     required String body,
     String? payload,
+    int? notificationId,
   }) async {
     if (!_initialized) await init();
 
     try {
-      const details = NotificationDetails(
+      final details = NotificationDetails(
         android: AndroidNotificationDetails(
           _channelId,
           _channelName,
           channelDescription: _channelDesc,
           importance: Importance.max,
           priority: Priority.high,
+          onlyAlertOnce: notificationId != null,
         ),
-        iOS: DarwinNotificationDetails(),
+        iOS: const DarwinNotificationDetails(),
       );
 
       await _plugin.show(
-        id: _nextId++,
+        id: notificationId ?? _nextId++,
         title: title,
         body: body,
         notificationDetails: details,
@@ -220,12 +222,14 @@ class LocalNotificationService {
         ?.payload;
   }
 
-  Future<void> showInboxUpdate(String payload, {String? detail}) {
+  Future<void> showInboxUpdate(String payload, {String? detail, int? inboxId}) {
     final text = (detail ?? '').trim();
     return _show(
       title: 'MyHanns',
       body: text.isEmpty ? 'You have a new update. Open MyHanns to view it.' : text,
       payload: payload,
+      // The foreground app and the FCM background isolate share this ID.
+      notificationId: inboxId == null ? null : 1000000000 + inboxId % 1000000000,
     );
   }
 

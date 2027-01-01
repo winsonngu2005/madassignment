@@ -15,10 +15,19 @@
 | `migrations/0007_admin_api.sql` | 网页后台的账号、申请、社区审核和工单管理接口 |
 | `migrations/0008_statistics_fix.sql` | 补齐后台统计所需的平均处理时长和地图点位 |
 | `migrations/0009_guard_service_context.sql` | 调整账号字段保护规则，支持服务端维护操作 |
+| `migrations/0010_facilities.sql` | 提供居民 App 的附近设施查询 |
 | `migrations/0011_account_management.sql` | 保护公开注册的角色，登录邮箱变更时同步业务档案 |
 | `migrations/0012_ticket_workflows.sql` | 接通技工申请、管理员审批、派单、交接和完工后的自动确认 |
 | `migrations/0013_staff_directory.sql` | 员工可读取同事的工作区域、专业和在岗状态，以便申请协助 |
 | `migrations/0014_staff_self_duty.sql` | 员工可切换自己的在岗状态，管理员仍可管理员工的在岗状态 |
+| `migrations/0015_rework_and_photo_access.sql` | 修复新旧返工工单，按工单权限限制照片读取，保护内部函数 |
+| `migrations/0016_push_delivery.sql` | 管理推送设备绑定和发送队列，每分钟触发 Firebase 推送 |
+| `migrations/0017_account_rework_and_push_receipts.sql` | 禁止停用账号报修，修复旧返工的指派状态，逐条记录推送结果 |
+| `migrations/0018_ticket_permissions_and_android_push.sql` | 工单写入只走专用接口，保护居民联系方式，修复普通派单，登记新版 Android 的推送模式 |
+| `migrations/0019_inbox_and_report_recovery.sql` | 统计全部未读通知，找回已经提交的报修，接单时保留管理员设定的截止时间 |
+| `migrations/0020_notice_permissions_inbox_paging_and_force_accept.sql` | 公告发布限管理员，支持查阅旧通知，管理员代接单时补齐默认截止时间 |
+| `migrations/0021_session_revocation_rework_and_notifications.sql` | 撤销停用账号的登录会话，保留返工工序，发布公告时生成居民通知 |
+| `migrations/0022_pool_extension_and_read_sync.sql` | 清除公共池工单的旧协作员工，提交和批准延期时校验新截止时间 |
 
 `migrations/` 下的文件按编号顺序执行。`ops/` 下是单独的维护脚本，应按具体维护任务执行。
 
@@ -28,7 +37,7 @@
 
 第二步，项目建好后进 Settings 里的 API 页，抄两个值：Project URL 和 publishable key。
 
-第三步，在 SQL Editor 中按编号逐个执行目录里的迁移文件，最新是 `0014`。已有项目只补跑现有目录中尚未执行的文件。`0012` 启用取消申请和管理员审批，`0013` 启用员工同事名单，`0014` 允许员工切换自己的在岗状态。`0012` 也使用 Supabase Cron，每分钟处理已满 48 小时且仍待验收的工单。
+第三步，在 SQL Editor 中按编号执行迁移，最新是 `0022`。已有项目应先发布新版网页，再执行 `0015`，以便员工的完工照片使用新的上传路径。发布新版居民 App 前需执行 `0021`。`0012` 每分钟检查已满 48 小时的待验收工单。应用 `0016` 和 `0017` 并完成后台推送设置后，系统会逐条发送和记录通知。
 
 第四步，进 Authentication 的 Providers，把 Email 的 Confirm email 关掉，测试时注册完直接能登录。
 
@@ -74,8 +83,6 @@
 
 老数据还没导。旧库是 MySQL 格式，要转成 CSV 再导入，media 里那张照片要单独搬到 Storage。
 
-推送也还没接上新链路。原来走 FCM 加 PHP 的 `bin/push.php`，现在没有 PHP 常驻进程了，要用 Edge Function 定时扫描 inbox 再发 FCM。
-
 ## 两个要提前处理的事
 
 免费项目七天没有活动会被暂停。可以在 GitHub 仓库挂一个定时工作流，每三天请求一次 `change_revision`。
@@ -104,3 +111,14 @@ VITE_SUPABASE_KEY=sb_publishable_l5Lma8tbeyqWBeWebUBKCw_ohowrH2f
 ## 部署后台账号管理
 
 应用 `0011` 后，在已链接到目标项目的仓库中运行 `supabase functions deploy admin-accounts`。函数在服务端验证管理员身份，使用 Supabase Auth 创建账号和修改登录邮箱。浏览器继续使用 publishable key。公开注册会创建居民；新环境的首位管理员由负责部署的人从受控后台设置。
+
+## 部署后台推送
+
+1. 在用于发布手机 App 的 Firebase 项目启用 FCM HTTP v1，并准备有发送权限的服务账号。把服务账号 JSON 存到 Supabase Edge Functions Secrets，名称为 `FIREBASE_SERVICE_ACCOUNT_JSON`。
+2. 生成一个随机的调度密钥。在 Edge Functions Secrets 中设置 `MYHANNS_PUSH_SECRET`，并把同一个值存到 Supabase Vault，名称为 `myhanns_push_secret`。在 Vault 再添加 `myhanns_push_endpoint`，值为 `https://<project-ref>.supabase.co/functions/v1/push-dispatch`。密钥应留在 Supabase 的秘密管理界面中。
+3. 应用 `0018` 后，在已链接到目标项目的仓库运行 `supabase functions deploy push-dispatch --no-verify-jwt`。这个函数由 Cron 调用，并在函数内部核对调度密钥。应用 `0016` 后，Cron 每分钟发起一次调度。Vault 中的两项配置齐全后才会发出请求。
+4. 发布并安装新版 Android APK，确认构建包含同一 Firebase 项目的 `google-services.json`。用居民账号登录并允许通知。在 App 退到后台后，由后台账号更新一张测试工单。确认收到通知，点击后打开该工单，再检查退出登录后的推送设备绑定。测试离线推送时，让手机在后台断网，生成多条站内消息并等调度发送，再恢复手机网络。
+
+App 在前台显示站内消息正文。系统后台通知使用通用文案，点击后可查看工单。若要在 iOS 发布推送，还需为该应用配置 `GoogleService-Info.plist`、Xcode 的 Push Notifications 权限和 Firebase 的 APNs 凭据。
+
+新版 Android 登录并登记设备后，使用可逐条排队的 Firebase 数据消息，由 App 显示后台通知。旧版 Android 和 iOS 使用系统通知。如果设备收不到推送，重新打开 App 可同步站内收件箱。Firebase 离线队列容量有限，也可能乱序送达。

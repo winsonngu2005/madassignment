@@ -18,6 +18,7 @@ import type {
   StaffPatch,
   User,
 } from '../models';
+import { asset } from '../assets';
 import { ApiError } from './errors';
 import { clearStoredAuth } from './keys';
 import { supabaseRequest } from './transport';
@@ -42,7 +43,8 @@ export async function request<T>(
   } catch (err) {
     if (err instanceof ApiError && err.status === 401 && !opts.skipAuth) {
       clearStoredAuth();
-      if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+      const loginPath = asset('login');
+      if (window.location.pathname.replace(/\/+$/, '') !== loginPath) window.location.assign(loginPath);
     }
     throw err;
   }

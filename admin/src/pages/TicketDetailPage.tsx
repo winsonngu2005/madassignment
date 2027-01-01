@@ -1,7 +1,7 @@
 import { useConfirmation, requestDecision } from '../components/Confirmation';
 import { useLiveRefresh } from '../api/updates';
 import AssistanceDialog from '../components/AssistanceDialog';
-import { displayTime } from '../util';
+import { displayTime, extensionDeadlineFloor, isLaterExtension } from '../util';
 import { USE_MOCK } from '../api/config';
 import { ApiError } from '../api/realApi';
 import { sampleCompletionFile } from '../api/mock/db';
@@ -36,6 +36,11 @@ function fromLocalInput(v: string): string {
 function defaultDue(slaHours: number, base: Date = new Date()): string {
   const d = new Date(base.getTime() + slaHours * 3_600_000);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function earliestExtensionInput(currentDue?: string | null): string {
+  const nextMinute = (Math.floor(extensionDeadlineFloor(currentDue) / 60_000) + 1) * 60_000;
+  return defaultDue(0, new Date(nextMinute));
 }
 
 const REQ_LABEL: Record<string, string> = {
@@ -368,7 +373,7 @@ export default function TicketDetailPage() {
                   className="btn btn--primary"
                   disabled={busy}
                   onClick={() => {
-                    setMoreTimeDue(ticket.due_at ? toLocalInput(ticket.due_at) : defaultDue(slaHours));
+                    setMoreTimeDue(ticket.due_at ? earliestExtensionInput(ticket.due_at) : defaultDue(slaHours));
                     setDialog('moreTime');
                   }}
                 >
@@ -792,14 +797,17 @@ export default function TicketDetailPage() {
 
       {dialog === 'moreTime' && (
         <Modal busy={busy} title="Ask for more time" onClose={() => setDialog(null)}>
-          <div className="field">
+          <label className="field">
             <span className="lbl">New target completion</span>
             <input
               type="datetime-local"
+              min={earliestExtensionInput(ticket.due_at)}
               value={moreTimeDue}
               onChange={(e) => setMoreTimeDue(e.target.value)}
+              aria-describedby="extension-time-help"
             />
-          </div>
+            <small id="extension-time-help">Choose a future time later than the current deadline.</small>
+          </label>
           <div className="field">
             <span className="lbl">Reason (optional)</span>
             <textarea
@@ -811,8 +819,12 @@ export default function TicketDetailPage() {
           <div className="modal-actions">
             <button
               className="btn btn--primary"
-              disabled={busy || !moreTimeDue}
-              onClick={() =>
+              disabled={busy || !isLaterExtension(moreTimeDue, ticket.due_at)}
+              onClick={() => {
+                if (!isLaterExtension(moreTimeDue, ticket.due_at)) {
+                  toast('Choose a future time later than the current deadline.', 'err');
+                  return;
+                }
                 void run(
                   () =>
                     api.requestMoreTime(
@@ -821,8 +833,8 @@ export default function TicketDetailPage() {
                       moreTimeNote.trim() || undefined,
                     ),
                   'Extension request sent to the admin.',
-                )
-              }
+                );
+              }}
             >
               <i className="fa-regular fa-clock" aria-hidden="true" />
               Send request

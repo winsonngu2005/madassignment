@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -8,6 +6,8 @@ import 'offline.dart';
 
 class ResidentDashboardState {
   final List<Data> tickets, news, posts, alerts;
+  final int unreadAlerts;
+  final bool hasOlderAlerts;
   final Data catalogue;
   final List<QueuedReport> queued;
   final bool loading, offline;
@@ -19,6 +19,8 @@ class ResidentDashboardState {
     this.news = const [],
     this.posts = const [],
     this.alerts = const [],
+    this.unreadAlerts = 0,
+    this.hasOlderAlerts = false,
     this.queued = const [],
     this.loading = true,
     this.offline = false,
@@ -32,6 +34,8 @@ class ResidentDashboardState {
         news: news,
         posts: posts,
         alerts: alerts,
+        unreadAlerts: unreadAlerts,
+        hasOlderAlerts: hasOlderAlerts,
         queued: reports,
         loading: loading,
         offline: offline,
@@ -80,16 +84,19 @@ class ResidentDashboard extends Cubit<ResidentDashboardState> {
         api.call('/catalogue'),
         api.list('/announcements'),
         api.list('/forum'),
-        api.list('/notifications'),
+        api.call('/notifications'),
       ]);
       if (isClosed) return;
+      final inbox = values[4] as Data;
       emit(
         ResidentDashboardState(
           tickets: values[0],
           catalogue: values[1],
           news: values[2],
           posts: values[3],
-          alerts: values[4],
+          alerts: (inbox['alerts'] as List).cast<Data>(),
+          unreadAlerts: inbox['unread_count'] as int,
+          hasOlderAlerts: inbox['has_more'] == true,
           queued: state.queued,
           loading: false,
         ),
@@ -109,6 +116,8 @@ class ResidentDashboard extends Cubit<ResidentDashboardState> {
           news: state.news,
           posts: state.posts,
           alerts: state.alerts,
+          unreadAlerts: state.unreadAlerts,
+          hasOlderAlerts: state.hasOlderAlerts,
           queued: state.queued,
           loading: false,
           offline: offline,
@@ -142,10 +151,6 @@ class ResidentDashboard extends Cubit<ResidentDashboardState> {
         if (retry == null ? report.error != null : report.nonce != retry)
           continue;
         try {
-          if (report.photos.any((photo) => !File(photo).existsSync())) {
-            await local.markFailed(report, 'A saved photo is missing.');
-            continue;
-          }
           final response = await api.call(
             '/tickets',
             data: report.data,

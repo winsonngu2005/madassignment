@@ -28,6 +28,7 @@
 | `migrations/0020_notice_permissions_inbox_paging_and_force_accept.sql` | 公告发布限管理员，支持查阅旧通知，管理员代接单时补齐默认截止时间 |
 | `migrations/0021_session_revocation_rework_and_notifications.sql` | 撤销停用账号的登录会话，保留返工工序，发布公告时生成居民通知 |
 | `migrations/0022_pool_extension_and_read_sync.sql` | 清除公共池工单的旧协作员工，提交和批准延期时校验新截止时间 |
+| `migrations/0023_hanns_residence_facilities.sql` | 附近设施只显示 Hanns Residence 的社区内设施，并使用小区的近似地图点位 |
 
 `migrations/` 下的文件按编号顺序执行。`ops/` 下是单独的维护脚本，应按具体维护任务执行。
 
@@ -37,7 +38,7 @@
 
 第二步，项目建好后进 Settings 里的 API 页，抄两个值：Project URL 和 publishable key。
 
-第三步，在 SQL Editor 中按编号执行迁移，最新是 `0022`。已有项目应先发布新版网页，再执行 `0015`，以便员工的完工照片使用新的上传路径。发布新版居民 App 前需执行 `0021`。`0012` 每分钟检查已满 48 小时的待验收工单。应用 `0016` 和 `0017` 并完成后台推送设置后，系统会逐条发送和记录通知。
+第三步，在 SQL Editor 中按编号执行迁移，最新是 `0023`。已有项目应先发布新版网页，再执行 `0015`，以便员工的完工照片使用新的上传路径。发布新版居民 App 前需执行 `0023`。`0012` 每分钟检查已满 48 小时的待验收工单。应用 `0016` 和 `0017` 并完成后台推送设置后，系统会逐条发送和记录通知。
 
 第四步，进 Authentication 的 Providers，把 Email 的 Confirm email 关掉，测试时注册完直接能登录。
 

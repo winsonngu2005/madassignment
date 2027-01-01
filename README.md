@@ -96,7 +96,7 @@ flowchart LR
 
 ## Database
 
-Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0022`. Update the web dashboard before applying `0015` so staff uploads use the new photo paths. Deploy the updated `push-dispatch` after applying `0018`, and apply `0021` before distributing the updated resident app. Deploy `admin-accounts` for account management. See the [Supabase setup guide](supabase/README.md) for deployment and Firebase configuration. Use that project's URL and publishable key in both clients.
+Apply the SQL files in [supabase/migrations](supabase/migrations/) in order through `0023`. Update the web dashboard before applying `0015` so staff uploads use the new photo paths. Deploy the updated `push-dispatch` after applying `0018`, and apply `0023` before distributing the updated resident app. Deploy `admin-accounts` for account management. See the [Supabase setup guide](supabase/README.md) for deployment and Firebase configuration. Use that project's URL and publishable key in both clients.
 
 For Flutter, pass the values when running or building the app. Use the same flags with `flutter.bat build apk --debug` to build an APK for your project.
 

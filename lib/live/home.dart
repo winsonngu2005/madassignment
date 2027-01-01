@@ -95,9 +95,10 @@ class _Home extends State<Home> with LiveUpdates<Home> {
   bool facilitiesBusy = false;
   bool facilitiesFailed = false;
   bool facilitiesFromEstate = false;
+  bool facilitiesExpanded = false;
 
-  static const double estateLat = 2.3150;
-  static const double estateLng = 111.8400;
+  static const double estateLat = 2.28625;
+  static const double estateLng = 111.84751;
 
   double estateDistanceKm(double lat, double lng) {
     const earth = 6371000.0;
@@ -445,7 +446,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         data: {
           'lat': fromEstate ? null : lat,
           'lng': fromEstate ? null : lng,
-          'limit': 5,
+          'limit': 20,
         },
       ) as List;
       if (!mounted) return;
@@ -484,37 +485,38 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     }
   }
 
-  String get facilityDistanceOrigin =>
-      facilitiesFromEstate ? 'the community centre' : 'your device location';
-
-  String facilityDistance(Data f) {
+  String? facilityDistance(Data f) {
     final metres = (f['distance_m'] as num?)?.toDouble();
-    if (metres == null) return '';
+    if (facilitiesFromEstate || metres == null) return null;
     if (metres < 1000) return '${metres.round()} m away';
     return '${(metres / 1000).toStringAsFixed(1)} km away';
   }
 
   String facilityKind(String? kind) => switch (kind) {
-    'clinic' => 'Clinic',
     'office' => 'Management office',
-    'hall' => 'Community hall',
-    'waste' => 'Bin centre',
-    'shop' => 'Shop',
+    'pool' => 'Swimming',
+    'gym' => 'Fitness',
+    'garden' => 'Outdoor space',
     'recreation' => 'Playground',
-    'transport' => 'Transport',
-    'safety' => 'Safety point',
+    'hall' => 'Event space',
+    'sauna' => 'Wellness',
+    'lounge' => 'Residents’ lounge',
+    'sports' => 'Sports',
+    'games' => 'Indoor recreation',
     _ => 'Facility',
   };
 
   IconData facilityIcon(String? kind) => switch (kind) {
-    'clinic' => Icons.local_hospital_outlined,
     'office' => Icons.support_agent_outlined,
+    'pool' => Icons.pool,
+    'gym' => Icons.fitness_center,
+    'garden' => Icons.park_outlined,
+    'recreation' => Icons.child_care_outlined,
     'hall' => Icons.meeting_room_outlined,
-    'waste' => Icons.delete_outline,
-    'shop' => Icons.storefront_outlined,
-    'recreation' => Icons.park_outlined,
-    'transport' => Icons.directions_bus_outlined,
-    'safety' => Icons.health_and_safety_outlined,
+    'sauna' => Icons.spa_outlined,
+    'lounge' => Icons.weekend_outlined,
+    'sports' => Icons.sports_tennis,
+    'games' => Icons.sports_esports_outlined,
     _ => Icons.place_outlined,
   };
 
@@ -522,9 +524,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     child: ListTile(
       leading: symbol(facilityIcon(f['kind']?.toString())),
       title: Text(f['name'].toString()),
-      subtitle: Text(
-        '${facilityKind(f['kind']?.toString())} · ${facilityDistance(f)}',
-      ),
+      subtitle: Text(facilityKind(f['kind']?.toString())),
       trailing: const Icon(Icons.map_outlined),
       onTap: () => facilityMap(f),
     ),
@@ -534,7 +534,7 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     final lat = (f['lat'] as num?)?.toDouble();
     final lng = (f['lng'] as num?)?.toDouble();
     if (lat == null || lng == null) return;
-    final distanceOrigin = facilityDistanceOrigin;
+    final distance = facilityDistance(f);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: canvas,
@@ -558,7 +558,9 @@ class _Home extends State<Home> with LiveUpdates<Home> {
             ApproximateLocationMap(latitude: lat, longitude: lng),
             const SizedBox(height: 12),
             Text(
-              '${facilityDistance(f)} from $distanceOrigin.',
+              distance == null
+                  ? 'Approximate building location at Hanns Residence.'
+                  : 'Approximate building location · $distance from your device.',
               style: secondary,
             ),
           ],
@@ -600,11 +602,11 @@ class _Home extends State<Home> with LiveUpdates<Home> {
         ),
       ],
     ),
-    if (facilitiesFromEstate && facilities.isNotEmpty)
+    if (facilities.isNotEmpty)
       Padding(
         padding: const EdgeInsets.only(left: 4, bottom: 8),
         child: Text(
-          'Distances measured from $facilityDistanceOrigin.',
+          "Hanns Residence, Jalan Wong King Huo, Sibu",
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ),
@@ -617,10 +619,17 @@ class _Home extends State<Home> with LiveUpdates<Home> {
       emptyView(
         Icons.place_outlined,
         facilitiesBusy
-            ? 'Looking for facilities near you…'
+            ? 'Loading Hanns Residence facilities…'
             : 'No facilities listed yet.',
       ),
-    ...facilities.take(3).map(facilityRow),
+    ...(facilitiesExpanded ? facilities : facilities.take(3)).map(facilityRow),
+    if (facilities.length > 3)
+      TextButton(
+        onPressed: () => setState(() => facilitiesExpanded = !facilitiesExpanded),
+        child: Text(
+          facilitiesExpanded ? 'Show fewer facilities' : 'View all facilities',
+        ),
+      ),
     heading('Community notices'),
     if (news.isEmpty) emptyView(Icons.campaign_outlined, 'No current notices.'),
     for (final n in news)

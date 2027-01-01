@@ -538,32 +538,37 @@ class _Home extends State<Home> with LiveUpdates<Home> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: canvas,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              f['name'].toString(),
-              style: titleStyle.copyWith(fontSize: 20),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${facilityKind(f['kind']?.toString())} · ${f['address']}',
-              style: secondary,
-            ),
-            const SizedBox(height: 14),
-            ApproximateLocationMap(latitude: lat, longitude: lng),
-            const SizedBox(height: 12),
-            Text(
-              distance == null
-                  ? 'Approximate building location at Hanns Residence.'
-                  : 'Approximate building location · $distance from your device.',
-              style: secondary,
-            ),
-          ],
+      builder: (_) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                f['name'].toString(),
+                style: titleStyle.copyWith(fontSize: 20),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${facilityKind(f['kind']?.toString())} · ${f['address']}',
+                style: secondary,
+              ),
+              const SizedBox(height: 14),
+              ApproximateLocationMap(latitude: lat, longitude: lng),
+              const SizedBox(height: 12),
+              Text(
+                distance == null
+                    ? 'Approximate building location at Hanns Residence.'
+                    : 'Approximate building location · $distance from your device.',
+                style: secondary,
+              ),
+            ],
+          ),
         ),
       ),
     );
